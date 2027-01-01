@@ -102,6 +102,8 @@ jobs:
             constraints.txt
       - name: The desk, the proof checker and the website in a real browser
         working-directory: .
+        # Without this, the pipe into tee hides a failing test.
+        shell: bash
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-web.txt -c constraints.txt pytest playwright
