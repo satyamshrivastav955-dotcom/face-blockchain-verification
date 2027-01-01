@@ -153,6 +153,17 @@ def search(app: App) -> None:
 
 def test_from_a_face_to_a_letter(app, bitcoin):  # noqa: F811
     page = app.page
+    seen = threading.Event()
+
+    class Held(Turns):
+        """Stays on the first turn until the test has seen it: an order can come and go between two looks."""
+
+        def see(self, faces, image):
+            if not seen.is_set():
+                self.frames = min(self.frames, 5)
+            return super().see(faces, image)
+
+    app.desk._live_check = Held
     app.title("Where on the web is this face?")
 
     # The list of what is sent comes first, and nothing has been sent when it is shown.
@@ -166,6 +177,7 @@ def test_from_a_face_to_a_letter(app, bitcoin):  # noqa: F811
     expect(camera.get_by_role("status")).to_have_text("Turn your head left")
     expect(camera.locator(".marks")).to_be_visible()  # the face the engine sees is drawn on the picture
     assert not app.desk.web.asked
+    seen.set()
     app.title("Found you on 2 pages.")
     assert len(app.desk.web.asked) == 1
 
