@@ -123,8 +123,8 @@
 
       <section id="run" class="leaf run">
         <i class="pin"></i>
-        <h2>Run it on your computer</h2>
-        <p>There is no account and no server behind it. You need Python 3.13 and Node 24. A web search also needs your own SerpApi key. The example and your own photos work without one.</p>
+        <h2>Search with your own photo</h2>
+        <p>This page can’t do that, because there is no server behind it. The program does it on your computer, without an account. You need Python 3.13 and Node 24, and your own SerpApi key to search the web. Comparing photos you already have works without a key.</p>
         <pre><code>git clone https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification
 cd face-blockchain-verification
 pip install -r requirements-web.txt -c constraints.txt
@@ -132,6 +132,7 @@ python scripts/fetch_models.py
 npm --prefix web ci
 npm --prefix web run build
 python -m src.web --open</code></pre>
+        <p>The program opens in your browser. Press <b>Choose a photo</b>, then <b>Search the web</b>.</p>
         <p class="do"><a class="btn solid" href="https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification">Read the code on GitHub</a></p>
       </section>
 

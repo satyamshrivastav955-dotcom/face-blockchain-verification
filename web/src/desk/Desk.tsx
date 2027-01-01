@@ -380,7 +380,7 @@ export function Desk({ kept, lockByDefault, onKept, go }: Props) {
                     </button>
                   )}
                   <a className="btn" href="#run">
-                    Get the program
+                    Search my own photo
                   </a>
                 </>
               )}
@@ -534,7 +534,7 @@ function words({ subject, view, step, exhibits, mine, examining, busy, recorded 
   if (step === "live") return ["First, show it’s you.", "Looking for a face that isn’t famous only works for the person it belongs to. What the camera sees is measured and forgotten."];
   if (step === "slip") return ["Nothing has been sent.", "Say what to look for, and read what that sends. The search starts only after you agree."];
   if (step === "shoot") return ["Where on the web is this face?", "One photo is enough. Even light, no sunglasses."];
-  if (!subject && recorded) return ["Where on the web is this face?", "FaceProof searches the web and the big platforms, measures every face it gets back, and lists the links."];
+  if (!subject && recorded) return ["Where on the web is this face?", "FaceProof searches the web, measures every face it gets back, and lists the links. This page only plays an example: to search with your own photo, you need the program."];
   if (!subject) return ["Where on the web is this face?", busy ? "Finding the face in that photo." : "Put down a photo of a famous person, of yourself, or any other. FaceProof searches the web and the big platforms for it, measures what comes back, and lists the links."];
   const search = view?.search;
   if (examining && search && (search.state === "waiting" || search.state === "sending")) return ["Asking around.", aim === "famous" ? `Google and the big platforms are being asked for ${who}. That can take a minute.` : "A search engine is looking for pages with this picture. That can take half a minute."];

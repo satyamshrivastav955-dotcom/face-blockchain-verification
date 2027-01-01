@@ -115,6 +115,10 @@ def test_the_story_is_there_and_its_links_lead_somewhere(visit):
     ):
         assert page.get_by_role("heading", name=heading).count() == 1
     assert page.locator(".story > .strings .cord").count() == 6
+    assert page.get_by_role("button", name="Choose a photo").count() == 0, "a recording cannot search"
+    expect(page.get_by_text("to search with your own photo, you need the program")).to_be_visible()
+    page.get_by_role("link", name="Search my own photo").click()
+    expect(page.get_by_role("heading", name="Search with your own photo")).to_be_in_viewport()
     page.get_by_role("link", name="How it works").click()
     page.locator(".drawn").scroll_into_view_if_needed()
     expect(page.locator(".drawn figcaption b").first).to_have_text(re.compile(r"0\.\d\d"))
