@@ -38,7 +38,7 @@ You can also skip the search and lay down photos that you found yourself. That n
 
 ### On Windows, without Python
 
-Get `FaceProof-3.0.0-windows.zip` (111 MB) from the [releases page](https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification/releases), extract it and double-click **FaceProof**. If there is no release for this version yet, [build it](#building-the-windows-app).
+Get `FaceProof-3.0.0-windows.zip` (111 MB) from the [latest release](https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification/releases/latest), extract it and double-click **FaceProof**. You can also [build it yourself](#building-the-windows-app).
 
 The app isn't signed with a paid certificate, so Windows may say "Windows protected your PC" the first time. If the ZIP came from this project's own page, choose *More info*, then *Run anyway*.
 

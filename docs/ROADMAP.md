@@ -11,7 +11,8 @@ Last updated: 2027-01-01, for version 3.0.
 * Recognising a famous person against the real Wikidata, and a full search for one with a real key: twelve questions, 1,126
   pages, 803 with the face (BENCHMARKS.md B13).
 * The checker page, which reads the proof ZIP in any browser, and the website, which plays back the built-in example.
-* A Windows app that needs no Python, Node or terminal. It is a folder in a ZIP, unsigned, and tested on Windows 11 only.
+* A Windows app that needs no Python, Node or terminal, published as a GitHub release. It is a folder in a ZIP, unsigned,
+  and tested on one Windows 11 computer and on GitHub's Windows Server machines.
 * The OpenTimestamps round trip on the live network: the record in `docs/examples/` was submitted on 2026-11-03 and
   verified on 2026-12-28 against Bitcoin block 974343.
 
@@ -35,7 +36,7 @@ These parts are tested with stand-ins only, because they need a person, a key or
    `src/cases/presence.py` are the place to look, and `scripts/evaluate_camera_check.py` shows what loosening them costs.
 3. **Measure the tail.** Compare all pairs of LFW identities to replace the extrapolation below 1 in 1,000 (B10).
 4. **A calibration set of lookalikes**, because that is what a search engine returns.
-5. **Publish the Windows app** as a GitHub release, and test it on a computer that never had Python. A code-signing
+5. **Test the Windows app on other computers,** above all on one that never had Python, and on Windows 10. A code-signing
    certificate would remove the warning and costs money.
 6. **Passphrase-protected signing keys**, then rotation and revocation. An encrypted locker.
 7. **Backup and restore** of the locker from the Settings page. For now: copy the `~/.faceproof` folder.

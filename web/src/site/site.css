@@ -61,6 +61,7 @@ body { overflow: hidden auto; background: var(--felt), var(--baize); }
 .run { grid-column: 3 / 12; background: var(--grain), var(--card); --lean: -.3deg; --pin: 60%; }
 .run pre { margin: 18px 0 0; padding: 16px 18px; border: 1.5px solid var(--rule); background: var(--white); overflow-x: auto; }
 .run pre + p { margin-top: 14px; }
+.run h3 { margin-top: 26px; }
 .run code { font: 14px/1.7 var(--mono); overflow-wrap: normal; }
 
 .story > .strings { z-index: 2; inset: 0; overflow: visible; }

@@ -124,7 +124,11 @@
       <section id="run" class="leaf run">
         <i class="pin"></i>
         <h2>Search with your own photo</h2>
-        <p>This page can’t do that, because there is no server behind it. The program does it on your computer, without an account. You need Python 3.13 and Node 24, and your own SerpApi key to search the web. Comparing photos you already have works without a key.</p>
+        <p>This page can’t do that, because there is no server behind it. The program does it on your computer, without an account. Searching the web needs your own SerpApi key, which you can enter in the program. Comparing photos you already have works without a key.</p>
+        <p class="do"><a class="btn solid" href="https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification/releases/latest">Download for Windows</a></p>
+        <p>About 110 MB. Extract the ZIP and double-click <b>FaceProof</b>. It isn’t signed with a paid certificate, so Windows may warn you the first time: choose <b>More info</b>, then <b>Run anyway</b>.</p>
+        <h3>On a Mac or Linux, or from the source code</h3>
+        <p>You need Python 3.13 and Node 24.</p>
         <pre><code>git clone https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification
 cd face-blockchain-verification
 pip install -r requirements-web.txt -c constraints.txt
@@ -132,8 +136,8 @@ python scripts/fetch_models.py
 npm --prefix web ci
 npm --prefix web run build
 python -m src.web --open</code></pre>
-        <p>The program opens in your browser. Press <b>Choose a photo</b>, then <b>Search the web</b>.</p>
-        <p class="do"><a class="btn solid" href="https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification">Read the code on GitHub</a></p>
+        <p>Either way, the program opens in your browser. Press <b>Choose a photo</b>, then <b>Search the web</b>.</p>
+        <p class="do"><a class="btn" href="https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification">Read the code on GitHub</a></p>
       </section>
 
       <footer>
