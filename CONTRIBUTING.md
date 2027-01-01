@@ -20,6 +20,9 @@ a simulated Bitcoin. After changing it, run `make recording` (the website plays 
 The three `tests/test_*_browser.py` files drive the built desk, checker and website in Chrome or Edge. They need
 `pip install playwright` and `make web`, and are skipped without them; CI fails if they skip.
 
+CI also builds the Windows app on a Windows machine and runs `tests/test_windows_app.py` against it. To do the same
+yourself, see "Building the Windows app" in the README.
+
 After changing the camera check, run `python scripts/evaluate_camera_check.py`: it tries every pair of tilts of a printed
 portrait. A change that lets more of them through needs a very good reason.
 

@@ -1,9 +1,10 @@
 name: CI
 
-# Hermetic: no secrets, no paid APIs, no model downloads, no private keys, no
-# blockchain transactions. The contract tests run on an in-process EVM and only
-# need solc 0.8.24, which py-solc-x downloads from the official solc binaries
-# repository (a read-only download, no credentials).
+# Hermetic: no secrets, no paid APIs, no private keys, no blockchain
+# transactions. Two read-only downloads, without credentials: solc 0.8.24 for
+# the contract tests (an in-process EVM), from the official solc binaries
+# repository, and the two OpenCV Zoo face models that ship inside the Windows
+# app, checked against the SHA-256 in scripts/fetch_models.py.
 
 on:
   push:
@@ -112,3 +113,49 @@ jobs:
       - name: Assemble the website
         working-directory: .
         run: python scripts/build_site.py
+
+  windows-app:
+    name: Windows app
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Git Bash, and it stops at the first failure, also inside a pipe.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-web.txt
+            requirements-build.txt
+            constraints.txt
+      - uses: actions/cache@v4
+        with:
+          path: models/*.onnx
+          key: face-models-${{ hashFiles('scripts/fetch_models.py') }}
+      - name: Build the interface
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+          npm --prefix web run build:verifier
+      - name: Install (pinned by constraints.txt)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt pytest -c constraints.txt
+      - name: Face models (checksum-verified; downloaded only when not cached)
+        run: python scripts/fetch_models.py
+      - name: Build the app
+        run: python scripts/build_app.py
+      - name: Start it, find a face, lock a proof, quit (none of it may skip)
+        run: |
+          python -m pytest tests/test_desktop.py tests/test_windows_app.py -q -rs -s | tee app.out
+          ! grep -q SKIPPED app.out
