@@ -7,3 +7,4 @@ pytest>=8.0
 ruff>=0.6
 mypy>=1.10
 types-requests
+pillow>=10  # makes a photo with EXIF data for the privacy test, and the README pictures
