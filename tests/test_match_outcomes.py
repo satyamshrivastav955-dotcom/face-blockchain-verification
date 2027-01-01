@@ -17,7 +17,7 @@ import math
 import numpy as np
 import pytest
 
-from src.config import SOCIAL_DOMAINS
+from src.platforms import SOCIAL_DOMAINS
 from src.evidence.record import load_record
 from src.pipeline import EXIT_ERROR, EXIT_NO_MATCH, EXIT_OK, run_register
 from src.search import Candidate

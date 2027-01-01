@@ -51,3 +51,14 @@ input/*
 *.mp4
 
 /web/dist-verifier/
+/web/dist-site/
+
+# ---- Windows app (scripts/build_app.py) ----
+/build/
+/dist/
+
+# ---- Assembled website (scripts/build_site.py) ----
+/_site/
+
+# ---- Local editor and agent settings ----
+/.claude/

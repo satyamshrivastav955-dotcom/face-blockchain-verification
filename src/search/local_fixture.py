@@ -34,12 +34,11 @@ import json
 from pathlib import Path
 
 from ..record import utc_now
-from .base import Candidate, ReverseSearchProvider, SearchError, SearchResult
+from .base import ANYTHING, Candidate, Quest, ReverseSearchProvider, SearchError, SearchResult
 
 
 class LocalFixtureProvider(ReverseSearchProvider):
     name = "local_fixture"
-    needs_public_url = False
     is_offline_stub = True
 
     def __init__(self, fixture_path: str | Path) -> None:
@@ -59,6 +58,7 @@ class LocalFixtureProvider(ReverseSearchProvider):
         *,
         image_url: str = "",
         max_results: int = 25,
+        quest: Quest = ANYTHING,
     ) -> SearchResult:
         if not self.fixture_path.exists():
             raise SearchError(f"no fixture file at {self.fixture_path}")

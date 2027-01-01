@@ -23,23 +23,40 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit
 
 __all__ = [
+    "ANYTHING",
     "Candidate",
+    "Quest",
     "SearchResult",
     "ReverseSearchProvider",
     "SearchError",
     "domain_of",
+    "in_turn",
     "is_social",
+    "page_key",
     "rank_candidates",
 ]
 
 
 class SearchError(RuntimeError):
     """A reverse-image search could not be completed."""
+
+
+@dataclass(frozen=True)
+class Quest:
+    """What a search is after, apart from the picture itself."""
+
+    copies_only: bool = False  # only pages with this very picture matter
+    name: str = ""  # a famous person, whose name may be asked for as well
+    platforms: bool = False  # ask for the name on every big platform separately
+
+
+ANYTHING = Quest()
 
 
 @dataclass
@@ -78,6 +95,8 @@ class SearchResult:
     raw_response: Any
     query_image_url: str = ""
     quota_note: str = ""
+    searches: int = 1  # how many the provider counts against the account
+    problems: list[str] = field(default_factory=list)  # parts of the search that failed while others worked
 
 
 def domain_of(url: str) -> str:
@@ -87,6 +106,41 @@ def domain_of(url: str) -> str:
     except ValueError:
         return ""
     return host[4:] if host.startswith("www.") else host
+
+
+_TRACKING = {"fbclid", "gclid", "igsh", "igshid", "mibextid", "ref_src", "si"}
+
+
+def page_key(url: str) -> str:
+    """The same for two addresses of one page: no scheme, no ``www.`` or ``m.``, no fragment, no tracking."""
+    try:
+        parts = urlsplit(url.strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return url.strip()
+    for prefix in ("www.", "m.", "mobile."):
+        host = host.removeprefix(prefix)
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if k.lower() not in _TRACKING and not k.lower().startswith("utm_")
+    ]
+    return f"{host}{parts.path.rstrip('/')}" + (f"?{urlencode(query)}" if query else "")
+
+
+def in_turn(lists: list[list[Candidate]], limit: int) -> list[Candidate]:
+    """One from each list, then the next from each, every page once, until *limit* pages are taken."""
+    out: list[Candidate] = []
+    seen: set[str] = set()
+    for row in zip_longest(*lists):
+        for candidate in row:
+            if candidate is None or page_key(candidate.page_url) in seen:
+                continue
+            if len(out) >= limit:
+                return out
+            seen.add(page_key(candidate.page_url))
+            out.append(candidate)
+    return out
 
 
 def is_social(url: str, social_domains: tuple[str, ...]) -> bool:
@@ -116,8 +170,6 @@ class ReverseSearchProvider(ABC):
 
     #: short identifier recorded in the payload
     name: str = "abstract"
-    #: True if the service needs the query image at a publicly reachable URL
-    needs_public_url: bool = False
     #: True only for offline development stubs, which must never be used for a
     #: graded run
     is_offline_stub: bool = False
@@ -129,8 +181,13 @@ class ReverseSearchProvider(ABC):
         *,
         image_url: str = "",
         max_results: int = 25,
+        quest: Quest = ANYTHING,
     ) -> SearchResult:
         """Run a reverse-image search and return candidate source pages."""
+
+    def questions(self, quest: Quest) -> list[dict[str, str]]:
+        """What is asked for this quest. Its length is what the search costs."""
+        return [{}]
 
     def describe(self) -> str:
         return self.name

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light" />
+    <!-- The page reads its own recording and nothing else. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'" />
+    <title>FaceProof: where on the web is this face?</title>
+    <meta name="description" content="One photo in, a list of links out. FaceProof searches the web and the big platforms, measures every face it gets back, and keeps proof of the pages that matter. Open source, runs on your own computer." />
+    <meta property="og:title" content="Where on the web is this face?" />
+    <meta property="og:description" content="One photo in, a list of links out. Every face on them is measured, and the pages that matter are kept as proof." />
+    <meta property="og:image" content="https://satyamshrivastav955-dotcom.github.io/face-blockchain-verification/desk.webp" />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='8' fill='%23c4281b'/%3E%3Ccircle cx='7.5' cy='7' r='2.4' fill='%23ff9d8c'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../src/site/site.css" />
+  </head>
+  <body>
+    <div id="root">
+      <noscript><p class="noscript">The desk is a small program that runs in this page. Turn on JavaScript to try it, or read on.</p></noscript>
+    </div>
+
+    <main class="story">
+      <section id="how" class="leaf how">
+        <i class="pin"></i>
+        <h2>From one photo to a list of links</h2>
+        <ol>
+          <li>
+            <h3>Say what you’re after</h3>
+            <p>Copies of this photo, photos of a famous person, or photos of you. A famous name is checked against the pictures Wikidata has. If it’s you, the camera checks that.</p>
+          </li>
+          <li>
+            <h3>Search</h3>
+            <p>Google Lens looks for the picture and Google Images for the name. Then Instagram, Facebook, X, YouTube, TikTok, Reddit, LinkedIn and Pinterest are asked one by one.</p>
+          </li>
+          <li>
+            <h3>Measure</h3>
+            <p>A search engine guesses. FaceProof opens every picture, finds every face in it and measures it, on your computer. Strangers are put aside.</p>
+          </li>
+          <li>
+            <h3>Get the links</h3>
+            <p>Every page that is left, sorted by platform. Open them, copy them, or save them as a spreadsheet.</p>
+          </li>
+          <li>
+            <h3>Keep proof</h3>
+            <p>If a page matters, it saves what the server sent, seals it with the measurement and puts the seal into a Bitcoin block. If the face is yours, it writes the takedown letter too.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="leaf drawn">
+        <i class="pin"></i>
+        <i class="pin low"></i>
+        <h2>What a face looks like in numbers</h2>
+        <p>The engine turns a face into 512 numbers. Drawn as a ring, two photos of one person nearly cover each other.</p>
+        <figure>
+          <canvas class="prints" data-other="same" role="img" aria-label="Two faceprints of the same person, running close together"></canvas>
+          <figcaption>One person, two photos<b></b></figcaption>
+        </figure>
+        <figure>
+          <canvas class="prints" data-other="stranger" role="img" aria-label="Faceprints of two people, running apart"></canvas>
+          <figcaption>Two people<b></b></figcaption>
+        </figure>
+      </section>
+
+      <section class="leaf copies">
+        <i class="pin"></i>
+        <h2>It also knows the photo</h2>
+        <p>A thief crops, mirrors and re-saves. Besides the face, the picture itself is lined up with yours point by point.</p>
+        <dl>
+          <div><dt>3,597 of 3,600</dt><dd>copies recognised: cropped, tilted, mirrored, blurred, shrunk, re-saved or put into a screenshot</dd></div>
+          <div><dt>0 of 600</dt><dd>unrelated photos taken for a copy</dd></div>
+        </dl>
+        <p class="quiet">Measured on 300 LFW photos in twelve versions each. The commands to repeat it are in <a href="https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>.</p>
+      </section>
+
+      <section class="leaf numbers">
+        <i class="pin"></i>
+        <i class="pin low"></i>
+        <h2>99.65% accurate, on what?</h2>
+        <p>The face engine in this example, ArcFace, gets 99.65% of the 6,000 photo pairs in LFW right, a standard public test. The one the program comes with gets 99.32%. But that test compares two photos at a time. A search compares one face with everyone on every page it brings back, and each of them is another chance for a stranger to look alike.</p>
+        <table>
+          <caption>The chance that at least one stranger is called a match</caption>
+          <thead>
+            <tr><th scope="col">Faces compared</th><th scope="col">With one fixed line</th><th scope="col">With FaceProof’s line</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">1</th><td>0.04%</td><td>0.04%<small>line at 0.25</small></td></tr>
+            <tr><th scope="row">25</th><td>0.9%</td><td>0.9%<small>line at 0.25</small></td></tr>
+            <tr><th scope="row">100</th><td class="bad">3.6%</td><td>1%<small>line at 0.29</small></td></tr>
+            <tr><th scope="row">1,000</th><td class="bad">31%</td><td>1%<small>line at 0.34</small></td></tr>
+          </tbody>
+        </table>
+        <p>So the line moves up with the number of faces. A score that no longer clears it is shown as “possibly the same”, never as a match.</p>
+        <p class="quiet">Worked out from 3,000 LFW pairs of different people. Rates below 1 in 1,000 are extrapolated. A search engine returns people who look alike, which is harder than LFW, and that is why the last word is yours.</p>
+      </section>
+
+      <section class="leaf chain">
+        <i class="pin"></i>
+        <h2>Why a blockchain</h2>
+        <p>You could make a screenshot today and say you took it in March. Evidence you made yourself needs a date that you don’t control.</p>
+        <p>FaceProof works out one fingerprint of everything it sealed: 32 bytes. Only that is sent, through OpenTimestamps, into a Bitcoin block. No photo, no face, no name, no address. From then on nobody can move the date, including you.</p>
+        <p>And nobody has to trust FaceProof. The proof file can be checked in any browser, without an account or an upload.</p>
+        <p class="do">
+          <a class="btn solid" href="verifier/">Check a proof file</a>
+          <a class="btn" href="example/proof.zip" download>Get one from the example</a>
+        </p>
+      </section>
+
+      <section class="leaf limits">
+        <i class="pin"></i>
+        <i class="pin low"></i>
+        <h2>What it won’t do</h2>
+        <dl>
+          <div><dt>Tell you who a stranger is</dt><dd>You say who it is, and it checks that. It follows a face only if it is famous or yours. For anybody else it finds copies of the one photo.</dd></div>
+          <div><dt>Find every page</dt><dd>It finds what Google has seen. Private accounts are never in there, and of Instagram and Facebook only a part. “Not found” is not “not there”.</dd></div>
+          <div><dt>Tell twins apart</dt><dd>They beat any threshold. That is one reason it asks you.</dd></div>
+          <div><dt>Stop a prepared attacker</dt><dd>A live face swap fed in as a camera would pass, and so would someone who edits the code. It is not a bank’s identity check.</dd></div>
+          <div><dt>Prove who sent the page</dt><dd>You made the copy. For a second witness, it can ask the Internet Archive for a copy of its own.</dd></div>
+        </dl>
+      </section>
+
+      <section id="run" class="leaf run">
+        <i class="pin"></i>
+        <h2>Run it on your computer</h2>
+        <p>There is no account and no server behind it. You need Python 3.13 and Node 24. A web search also needs your own SerpApi key. The example and your own photos work without one.</p>
+        <pre><code>git clone https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification
+cd face-blockchain-verification
+pip install -r requirements-web.txt -c constraints.txt
+python scripts/fetch_models.py
+npm --prefix web ci
+npm --prefix web run build
+python -m src.web --open</code></pre>
+        <p class="do"><a class="btn solid" href="https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification">Read the code on GitHub</a></p>
+      </section>
+
+      <footer>
+        <p>Made by Satyam Santosh Shrivastav. MIT licence.</p>
+        <p>Portraits in the public domain: Grace Hopper (US Navy) and Eileen Collins (NASA). The desk above plays back a recording of the real program on its six built-in photos.</p>
+      </footer>
+    </main>
+    <script type="module" src="../src/site/main.tsx"></script>
+  </body>
+</html>

@@ -24,6 +24,8 @@ select = ["E", "F", "W", "B"]
 "src/record.py" = ["F401"]
 # FastAPI declares request parts as File(...) / Form(...) defaults by design.
 "src/web/app.py" = ["B008"]
+"src/web/case_api.py" = ["B008"]
+"src/web/library_api.py" = ["B008"]
 # Test data tables and SVG markup templates are clearer on long lines.
 "tests/*" = ["E501"]
 "scripts/make_readme_assets.py" = ["E501"]
@@ -65,4 +67,6 @@ python_version = "3.11"
 files = ["src", "scripts"]
 ignore_missing_imports = true
 warn_unused_ignores = true
+# scripts/ is imported as a namespace package (scripts.sandbox) and also run file by file.
+explicit_package_bases = true
 check_untyped_defs = true

@@ -1,5 +1,7 @@
 # FaceProof Public Release & Launch Checklist
 
+> Written for the 2.0 release and kept as history. The app, the website and the screenshots have been replaced since: see [SHOWCASE_DEPLOYMENT.md](SHOWCASE_DEPLOYMENT.md).
+
 This checklist defines the complete release readiness criteria for **FaceProof v2.0.0**. Every check must be evaluated and marked by the release manager prior to external publication.
 
 ---

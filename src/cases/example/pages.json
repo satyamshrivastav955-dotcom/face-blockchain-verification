@@ -1,0 +1,32 @@
+[
+  {
+    "image": "1.jpg",
+    "title": "The same photo, cropped and mirrored",
+    "page_url": "https://example.com/page-1"
+  },
+  {
+    "image": "2.jpg",
+    "title": "Another person",
+    "page_url": "https://example.com/page-2"
+  },
+  {
+    "image": "3.jpg",
+    "title": "Black and white, full of grain",
+    "page_url": "https://example.com/page-3"
+  },
+  {
+    "image": "4.jpg",
+    "title": "Nobody in it",
+    "page_url": "https://example.com/page-4"
+  },
+  {
+    "image": "5.jpg",
+    "title": "An 80-pixel thumbnail",
+    "page_url": "https://example.com/page-5"
+  },
+  {
+    "image": "6.jpg",
+    "title": "Tilted, and saved badly",
+    "page_url": "https://example.com/page-6"
+  }
+]

@@ -209,7 +209,7 @@ class TestFetchImage:
         assert got == raw and img.shape == (64, 64, 3)
         # redirects are handled by us, never by the HTTP library
         assert s.calls[0][1]["allow_redirects"] is False
-        assert s.calls[0][1]["timeout"] == preprocess.DOWNLOAD_TIMEOUT
+        assert s.calls[0][1]["timeout"] == preprocess.PICTURE_TIMEOUT
 
     @pytest.mark.parametrize(
         "url",

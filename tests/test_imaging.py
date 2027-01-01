@@ -167,7 +167,6 @@ class TestSideBySide:
             threshold="0.3630",
             phash_distance=4,
             matched_url="https://x.com/user/status/1",
-            accepted=True,
         )
         assert canvas.ndim == 3 and canvas.shape[2] == 3
         assert canvas.shape[0] > 224 and canvas.shape[1] > 448
@@ -180,7 +179,6 @@ class TestSideBySide:
             threshold="0.3630",
             phash_distance=40,
             matched_url="https://example.com/",
-            accepted=False,
         )
         assert canvas.size > 0
 
@@ -196,7 +194,6 @@ class TestSideBySide:
             threshold="0.3630",
             phash_distance=2,
             matched_url=url,
-            accepted=True,
         )
         inner = canvas.shape[1] - 32
         assert _text_width(_elide(url, inner)) <= inner
@@ -204,12 +201,6 @@ class TestSideBySide:
         assert _elide("https://x.com/a/status/1", inner) == "https://x.com/a/status/1"
 
     def test_labels_do_not_bleed_off_the_canvas(self):
-        """A drop shadow keeps its glyph metrics; a thick outline does not.
-
-        OpenCV's Hershey advance widens with thickness, so drawing an outline
-        pass at thickness 3 under text at thickness 1 leaves the outline's tail
-        protruding. Guard: nothing may be drawn in the last two columns.
-        """
         canvas = side_by_side(
             make_blob(112),
             make_blob(112),
@@ -217,7 +208,12 @@ class TestSideBySide:
             threshold="0.3630",
             phash_distance=8,
             matched_url="https://x.com/demo_user/status/1799887766554433221",
-            accepted=True,
         )
         right_edge = canvas[:, -2:, :]
-        assert int(right_edge.max()) <= 40, "something was drawn against the right edge"
+        assert int(right_edge.min()) == 255, "something was drawn against the right edge"
+
+    def test_pictures_are_not_stretched_or_cropped(self):
+        wide = np.zeros((100, 400, 3), np.uint8)
+        canvas = side_by_side(wide, wide, similarity="0", threshold="0", phash_distance=0, matched_url="", tile=200)
+        dark = (canvas[34:234, 16:216] < 10).all(axis=2)
+        assert dark.any(axis=0).sum() == 200 and dark.any(axis=1).sum() == 50

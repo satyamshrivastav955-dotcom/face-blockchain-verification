@@ -1,4 +1,4 @@
-# FaceProof local API + UI as a container.
+# FaceProof (the desk, the evidence locker and the checker) as a container.
 #
 # The app has NO authentication. Publish the port on loopback only (see docker-compose.yml), put your own
 # authenticating reverse proxy in front of it, or do not run it on a shared network.
@@ -14,7 +14,7 @@ COPY web/ ./
 RUN npm run build && npm run build:verifier
 
 FROM python:3.13-slim AS app
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PROJECT_DIR=/data
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PROJECT_DIR=/data FACEPROOF_DATA_DIR=/data/library MODELS_DIR=/app/models
 WORKDIR /app
 # opencv-python (non-headless) needs these shared libraries, which python:slim does not ship.
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libxcb1 && rm -rf /var/lib/apt/lists/*
@@ -22,10 +22,12 @@ COPY requirements.txt requirements-web.txt constraints.txt ./
 # constraints.txt was resolved on Windows: drop the platform-specific pins before using it on Linux.
 RUN grep -viE '^(eth-tester|py-evm|lru-dict|pywin32|colorama)==' constraints.txt > /tmp/constraints.txt \
  && pip install -r requirements-web.txt -c /tmp/constraints.txt
+# YuNet (MIT) and SFace (Apache-2.0): checked against pinned SHA-256 hashes. The InsightFace weights are for
+# research only, so they are not in the image; mount them at /app/models/insightface if you may use them.
+COPY scripts/fetch_models.py scripts/fetch_insightface.py ./scripts/
+RUN python scripts/fetch_models.py
 COPY src ./src
 COPY contracts ./contracts
-COPY tests/data ./tests/data
-COPY scripts/fetch_models.py scripts/fetch_insightface.py ./scripts/
 COPY --from=web /web/dist ./web/dist
 COPY --from=web /web/dist-verifier ./web/dist-verifier
 RUN useradd --create-home --uid 10001 faceproof && mkdir -p /data && chown faceproof /data

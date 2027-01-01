@@ -1,5 +1,7 @@
 # LinkedIn Launch Announcement Draft
 
+> Written for version 2.0 and kept as history. Don't post it as it is: the program works differently now, and no contract was ever deployed on Base Sepolia. For the current version see the [README](../../README.md).
+
 **Format:** Professional update for LinkedIn / Engineering Community  
 **Author Voice:** Engineering Author / Maintainer  
 **Status:** Ready for publication upon approval  

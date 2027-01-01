@@ -45,17 +45,19 @@ Eligible outcomes default to both confirmed kinds; ``--require-face-match``
 restricts registration to face matches. Among eligible candidates the order is:
 
 1. face match before image derivative (stronger evidence first);
-2. social-media domains before others;
-3. higher face similarity;
-4. lower pHash distance;
-5. earlier provider position, then page URL and image URL (pure tie-breaks, so
+2. a strong face match before a possible one (see :mod:`.odds`: the bar rises with the faces compared);
+3. social-media domains before others;
+4. higher face similarity;
+5. lower pHash distance;
+6. earlier provider position, then page URL and image URL (pure tie-breaks, so
    the choice never depends on input order).
 """
 
 from __future__ import annotations
 
 import math
-from concurrent.futures import Future, ThreadPoolExecutor
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -64,7 +66,9 @@ import numpy as np
 
 from ..evidence.hashing import fmt_score, sha256_bytes
 from ..search import Candidate, is_social
+from ..search.base import domain_of
 from .geometry import GeometricMatcher, GeoResult
+from .odds import lines_for
 from ..vision.face_detector import Face, best_similarity
 from ..vision.preprocess import (
     DownloadError,
@@ -84,6 +88,7 @@ __all__ = [
     "claim_for",
     "limitations_for",
     "confirm_candidates",
+    "faces_compared",
     "select_best",
     "score_table",
 ]
@@ -101,13 +106,14 @@ class ConfirmationStatus:
     IMAGE_DERIVATIVE = "confirmed_image_derivative"
     LOW_SIMILARITY = "rejected_low_similarity"
     NO_FACE = "rejected_no_face_in_candidate"
+    OTHER_IMAGE = "rejected_different_image"  # only the pictures were compared, and they are two different ones
     NO_IMAGE_URL = "skipped_no_image_url"
     DOWNLOAD_FAILED = "skipped_download_failed"
     URL_BLOCKED = "skipped_url_blocked"
     ANALYSIS_FAILED = "skipped_analysis_failed"
 
     CONFIRMED = (FACE_MATCH, IMAGE_DERIVATIVE)
-    REJECTED = (LOW_SIMILARITY, NO_FACE)
+    REJECTED = (LOW_SIMILARITY, NO_FACE, OTHER_IMAGE)
     SKIPPED = (NO_IMAGE_URL, DOWNLOAD_FAILED, URL_BLOCKED, ANALYSIS_FAILED)
 
 
@@ -129,6 +135,7 @@ def classify(
     cosine_threshold: float,
     phash_max_distance: int,
     geometric_passed: bool = False,
+    compare_faces: bool = True,
 ) -> str:
     """Pure decision rule: measurements in, status out.
 
@@ -142,6 +149,8 @@ def classify(
         return ConfirmationStatus.FACE_MATCH
     if derivative_ok:
         return ConfirmationStatus.IMAGE_DERIVATIVE
+    if not compare_faces:
+        return ConfirmationStatus.OTHER_IMAGE
     if embeddable_faces == 0:
         return ConfirmationStatus.NO_FACE
     return ConfirmationStatus.LOW_SIMILARITY
@@ -182,22 +191,31 @@ def claim_for(status: str, basis: str = "phash") -> str:
     raise ValueError(f"no claim is defined for status {status!r}")
 
 
-def limitations_for(status: str, basis: str = "phash") -> list[str]:
+def limitations_for(
+    status: str, basis: str = "phash", standing: str = "strong", *, compare_faces: bool = True
+) -> list[str]:
+    no_face_test = (
+        "the face test did not pass or was not possible for this candidate"
+        if compare_faces
+        else "no face was compared: this search only looked for copies of the photograph"
+    )
     common = [
         "a local record proves what the pipeline measured, not that the claim is true",
         "thresholds are model- and data-dependent and are not calibrated for any population",
     ]
+    if status == ConfirmationStatus.FACE_MATCH and standing == "possible":
+        common.insert(0, "with this many faces compared, a score this close can be a stranger by chance")
     if status == ConfirmationStatus.IMAGE_DERIVATIVE and "geometric" in basis:
         return [
             "local-feature matching shows shared rendered content, not facial similarity",
             "repeated textures, text or logos can produce spurious feature matches",
-            "the face test did not pass or was not possible for this candidate",
+            no_face_test,
             *common,
         ]
     if status == ConfirmationStatus.IMAGE_DERIVATIVE:
         return [
             "perceptual hashing measures image similarity, not facial similarity",
-            "the face test did not pass or was not possible for this candidate",
+            no_face_test,
             *common,
         ]
     return [
@@ -228,6 +246,8 @@ class Confirmation:
     error: str = ""
     face_check_passed: bool = False
     derivative_check_passed: bool = False
+    measured_url: str = ""  # the address the measured picture really came from
+    standing: str = "none"  # strong, possible or none, given how many faces the whole search compared
 
     @property
     def confirmed(self) -> bool:
@@ -246,7 +266,7 @@ class Confirmation:
         """Hashable summary: no floats, no raw bytes, no embeddings."""
         return {
             "page_url": self.candidate.page_url,
-            "image_url": self.candidate.best_image_url(),
+            "image_url": self.measured_url or self.candidate.best_image_url(),
             "domain": self.candidate.domain,
             "provider_position": int(self.candidate.position),
             "is_social": bool(self.social),
@@ -256,6 +276,7 @@ class Confirmation:
             "phash_distance": (int(self.phash_distance) if self.phash_distance is not None else -1),
             "faces_in_candidate": int(self.faces_in_candidate),
             "face_check_passed": bool(self.face_check_passed),
+            "standing": self.standing,
             "derivative_check_passed": bool(self.derivative_check_passed),
             "derivative_basis": self.derivative_basis,
             "geo_inliers": int(self.geo_inliers),
@@ -288,6 +309,97 @@ def _load_candidate_image(url: str, *, allow_local_files: bool) -> tuple[bytes, 
         raise DownloadError(f"could not read local candidate image: {exc}") from exc
 
 
+def faces_compared(confirmations: Iterable[Confirmation]) -> int:
+    """How many faces were measured against the query face, which is what makes a chance match likelier."""
+    return sum(c.embeddable_faces for c in confirmations)
+
+
+class _Refusals:
+    """Which sites did not hand out their pictures in this search. Asking each of them a hundred times helps nobody."""
+
+    ENOUGH = 3
+
+    def __init__(self) -> None:
+        self._count: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def note(self, url: str, *, opened: bool) -> None:
+        host = domain_of(url)
+        with self._lock:
+            if self._count.get(host, 0) < self.ENOUGH:
+                self._count[host] = 0 if opened else self._count.get(host, 0) + 1
+
+    def given_up(self, url: str) -> bool:
+        with self._lock:
+            return self._count.get(domain_of(url), 0) >= self.ENOUGH
+
+
+def _load_best(
+    candidate: Candidate, *, allow_local_files: bool, refusals: _Refusals | None = None
+) -> tuple[str, bytes, np.ndarray]:
+    """The full picture if the site hands it out, otherwise the search engine's small copy of it."""
+    url, refusals = candidate.best_image_url(), refusals or _Refusals()
+    other_copy = candidate.thumbnail if candidate.thumbnail != url else ""
+    try:
+        if other_copy and refusals.given_up(url):
+            raise DownloadError(f"{domain_of(url)} does not hand out its pictures")
+        got = _load_candidate_image(url, allow_local_files=allow_local_files)
+        refusals.note(url, opened=True)
+        return url, *got
+    except DownloadError as exc:
+        if not isinstance(exc, UnsafeDownloadError):
+            refusals.note(url, opened=False)
+        if not other_copy:
+            raise
+        try:
+            small = _load_candidate_image(other_copy, allow_local_files=allow_local_files)
+        except DownloadError:
+            small = None
+        if small is None:
+            raise  # why the picture itself failed says more than why the small copy did
+        return other_copy, *small
+
+
+@dataclass
+class _Opened:
+    """One candidate's picture, and how it compares as a picture. Faces come later, in one place."""
+
+    url: str
+    raw: bytes
+    image: np.ndarray
+    distance: int
+    geo: GeoResult
+
+
+def _open(
+    candidate: Candidate,
+    *,
+    allow_local_files: bool,
+    refusals: _Refusals,
+    query_phash: int,
+    phash_max_distance: int,
+    geo: GeometricMatcher | None,
+) -> _Opened:
+    url, raw, image = _load_best(candidate, allow_local_files=allow_local_files, refusals=refusals)
+    try:
+        distance = hamming(query_phash, phash(image))
+    except Exception as exc:  # noqa: BLE001
+        raise _NotAnalysed(type(exc).__name__) from exc
+    result = GeoResult()
+    if geo is not None and not 0 <= distance <= phash_max_distance:
+        # Recovers the crops, rotations and mirrored copies pHash misses. Run even when the face will match:
+        # "my face" and "my photograph" are different complaints, and the second one is easier to win.
+        try:
+            result = geo.match(image)
+        except Exception:  # noqa: BLE001 - geometric verification is best-effort evidence
+            result = GeoResult(reason="geometric matching failed")
+    return _Opened(url, raw, image, distance, result)
+
+
+class _NotAnalysed(RuntimeError):
+    """The picture is here and could not be compared. Holds the name of the error."""
+
+
 def _skipped(candidate: Candidate, social: bool, status: str, error: str = "") -> Confirmation:
     return Confirmation(candidate=candidate, status=status, social=social, error=error)
 
@@ -305,10 +417,23 @@ def confirm_candidates(
     max_candidates: int = 25,
     stop_early: bool = False,
     allow_local_files: bool = False,
-    download_workers: int = 4,
+    compare_faces: bool = True,
+    download_workers: int = 12,
     progress: Callable[[str], None] | None = None,
+    on_checked: Callable[[Confirmation, bytes, np.ndarray | None, Face | None], None] | None = None,
+    enough: Callable[[], bool] = lambda: False,
 ) -> list[Confirmation]:
     """Check each candidate independently and return every result, in order.
+
+    ``on_checked`` is called for every candidate as soon as it is measured, with its bytes, its decoded image
+    and its closest face (the last two are ``None`` when there are none). ``standing`` is only known once
+    every face has been counted, so it is set on the returned list.
+
+    ``enough`` is asked before each candidate and while a page keeps us waiting; when it says yes, what has
+    been checked so far is returned.
+
+    With ``compare_faces=False`` the pictures are compared and no face is looked at: the question is then
+    where this photograph is, and whose face is in the others is nobody's business.
 
     Rejections and technical failures are returned alongside confirmations on
     purpose. To bound memory, raw candidate bytes and face crops are kept only
@@ -316,16 +441,24 @@ def confirm_candidates(
     """
     say = progress or (lambda _msg: None)
     results: list[Confirmation] = []
+
+    def add(confirmation: Confirmation, raw: bytes = b"", image: np.ndarray | None = None, face: Face | None = None):
+        results.append(confirmation)
+        if on_checked is not None:
+            on_checked(confirmation, raw, image, face)
+
     geo = GeometricMatcher(query_image) if query_image is not None else None
     total = min(len(candidates), max_candidates)
 
-    # Downloads are I/O-bound and independent, so they run in a small thread pool a few
-    # candidates ahead of the (GPU/CPU-bound) analysis. Results are still consumed and
-    # reported strictly in candidate order, so output and selection stay deterministic.
+    # Downloads and the comparison of whole pictures are independent of each other, so they run in
+    # a thread pool a few candidates ahead of the face engine. Results are still consumed and
+    # reported strictly in candidate order, so the order never depends on who answers first.
+    # (Whether the full picture or the search engine's copy was measured can, and is recorded.)
     # The sliding window bounds how many decoded images are held at once.
     work = list(candidates[:max_candidates])
     workers = max(1, int(download_workers))
-    window = workers * 2
+    window = workers * 3
+    refusals = _Refusals()
     pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="candidate-dl")
     pending: dict[int, Future] = {}
     submitted: set[int] = set()
@@ -337,11 +470,21 @@ def confirm_candidates(
             submitted.add(i)
             url = work[i - 1].best_image_url()
             if url:
-                pending[i] = pool.submit(_load_candidate_image, url, allow_local_files=allow_local_files)
+                pending[i] = pool.submit(
+                    _open,
+                    work[i - 1],
+                    allow_local_files=allow_local_files,
+                    refusals=refusals,
+                    query_phash=query_phash,
+                    phash_max_distance=phash_max_distance,
+                    geo=geo,
+                )
 
     _fill_window(window)
     try:
-        for index, candidate in enumerate(candidates[:max_candidates], start=1):
+        for index, candidate in enumerate(work, start=1):
+            if enough():
+                break
             social = is_social(candidate.page_url, social_domains)
             _fill_window(index + window - 1)
             image_url = candidate.best_image_url()
@@ -349,28 +492,37 @@ def confirm_candidates(
 
             if not image_url:
                 say(f"  {label}: no image URL, skipping (not a negative result)")
-                results.append(_skipped(candidate, social, ConfirmationStatus.NO_IMAGE_URL))
+                add(_skipped(candidate, social, ConfirmationStatus.NO_IMAGE_URL))
                 continue
 
+            coming = pending.pop(index)
+            while not wait((coming,), timeout=0.2).done and not enough():
+                pass
+            if not coming.done():
+                break
             try:
-                raw, image = pending.pop(index).result()
+                opened = coming.result()
             except UnsafeDownloadError as exc:
                 say(f"  {label}: URL refused by the safety guard ({exc})")
-                results.append(_skipped(candidate, social, ConfirmationStatus.URL_BLOCKED, str(exc)))
+                add(_skipped(candidate, social, ConfirmationStatus.URL_BLOCKED, str(exc)))
+                continue
+            except _NotAnalysed as exc:
+                say(f"  {label}: analysis failed ({exc})")
+                add(_skipped(candidate, social, ConfirmationStatus.ANALYSIS_FAILED, f"analysis failed: {exc}"))
                 continue
             except Exception as exc:  # noqa: BLE001 - a bad candidate must not abort the run
                 say(f"  {label}: download failed ({exc})")
-                results.append(_skipped(candidate, social, ConfirmationStatus.DOWNLOAD_FAILED, str(exc)))
+                add(_skipped(candidate, social, ConfirmationStatus.DOWNLOAD_FAILED, str(exc)))
                 continue
 
+            raw, image, distance, geo_result = opened.raw, opened.image, opened.distance, opened.geo
             try:
-                distance = hamming(query_phash, phash(image))
-                faces = engine.analyze(image)
+                faces = engine.analyze(image) if compare_faces else []
                 embeddable = [f for f in faces if f.embedding is not None]
                 similarity, matched_face = best_similarity(query_embedding, embeddable)
             except Exception as exc:  # noqa: BLE001
                 say(f"  {label}: analysis failed ({type(exc).__name__})")
-                results.append(
+                add(
                     _skipped(
                         candidate, social, ConfirmationStatus.ANALYSIS_FAILED, f"analysis failed: {type(exc).__name__}"
                     )
@@ -379,14 +531,6 @@ def confirm_candidates(
 
             face_ok = len(embeddable) > 0 and _finite(similarity) and similarity >= cosine_threshold
             phash_ok = 0 <= distance <= phash_max_distance
-            geo_result = GeoResult()
-            if geo is not None and not face_ok and not phash_ok:
-                # Only pay for local-feature matching when neither cheaper test passed:
-                # it is what recovers crops, rotations and mirrored copies pHash misses.
-                try:
-                    geo_result = geo.match(image)
-                except Exception:  # noqa: BLE001 - geometric verification is best-effort evidence
-                    geo_result = GeoResult(reason="geometric matching failed")
             status = classify(
                 face_similarity=similarity,
                 embeddable_faces=len(embeddable),
@@ -394,6 +538,7 @@ def confirm_candidates(
                 cosine_threshold=cosine_threshold,
                 phash_max_distance=phash_max_distance,
                 geometric_passed=geo_result.passed,
+                compare_faces=compare_faces,
             )
             derivative_ok = phash_ok or geo_result.passed
             basis = "+".join(b for b, ok in (("phash", phash_ok), ("geometric", geo_result.passed)) if ok)
@@ -407,6 +552,7 @@ def confirm_candidates(
                 faces_in_candidate=len(faces),
                 embeddable_faces=len(embeddable),
                 candidate_image_sha256=sha256_bytes(raw),
+                measured_url=opened.url,
                 candidate_image_bytes=raw if confirmed else None,
                 candidate_face=matched_face if confirmed else None,
                 social=social,
@@ -417,7 +563,7 @@ def confirm_candidates(
                 geo_mirrored=geo_result.mirrored,
                 derivative_basis=basis,
             )
-            results.append(confirmation)
+            add(confirmation, raw, image, matched_face)
 
             verdict = {
                 ConfirmationStatus.FACE_MATCH: "FACE MATCH ",
@@ -436,6 +582,9 @@ def confirm_candidates(
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
 
+    lines = lines_for(engine, faces_compared(results), possible=cosine_threshold)
+    for c in results:
+        c.standing = lines.standing(c.face_similarity) if c.embeddable_faces else "none"
     return results
 
 
@@ -452,6 +601,7 @@ def select_best(
     def key(c: Confirmation) -> tuple:
         return (
             0 if c.status == ConfirmationStatus.FACE_MATCH else 1,
+            c.standing == "possible",
             not c.social,
             -c.face_similarity,
             c.phash_distance if c.phash_distance is not None else 65,

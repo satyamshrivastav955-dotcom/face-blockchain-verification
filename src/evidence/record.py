@@ -60,6 +60,7 @@ __all__ = [
     "attach_anchor",
     "save_record",
     "load_record",
+    "parse_record",
     "check_local_integrity",
     "mutate_payload",
 ]
@@ -183,7 +184,7 @@ def save_record(record: dict[str, Any], path: str | Path) -> Path:
 
     The on-disk formatting is irrelevant to the hash - canonicalization is
     applied to the parsed object, not the file bytes - so the file is written
-    human-readable on purpose, to be legible on camera during the demo.
+    human-readable on purpose.
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -207,20 +208,26 @@ def load_record(path: str | Path) -> dict[str, Any]:
     if p.stat().st_size > MAX_RECORD_BYTES:
         raise RecordError(f"{p.name}: record is larger than {MAX_RECORD_BYTES} bytes")
 
-    def _reject_constant(name: str) -> Any:
-        raise RecordError(f"{p.name}: JSON constant {name} is not allowed")
+    return parse_record(p.read_bytes(), name=p.name)
 
+
+def parse_record(data: bytes, *, name: str = "record") -> dict[str, Any]:
+    """Parse and structurally validate record bytes; raises :class:`RecordError`."""
+
+    def _reject_constant(constant: str) -> Any:
+        raise RecordError(f"{name}: JSON constant {constant} is not allowed")
+
+    if len(data) > MAX_RECORD_BYTES:
+        raise RecordError(f"{name}: record is larger than {MAX_RECORD_BYTES} bytes")
     try:
-        record = json.loads(
-            p.read_text(encoding="utf-8"), parse_constant=_reject_constant
-        )
+        record = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
     except RecordError:
         raise
     except (ValueError, UnicodeDecodeError) as exc:
-        raise RecordError(f"{p.name}: not valid UTF-8 JSON ({type(exc).__name__})") from exc
+        raise RecordError(f"{name}: not valid UTF-8 JSON ({type(exc).__name__})") from exc
     except RecursionError as exc:
-        raise RecordError(f"{p.name}: JSON nesting is too deep") from exc
-    validate_record(record, name=p.name)
+        raise RecordError(f"{name}: JSON nesting is too deep") from exc
+    validate_record(record, name=name)
     return record
 
 

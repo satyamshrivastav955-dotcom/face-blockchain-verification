@@ -1,7 +1,7 @@
 # Evaluation methodology and what has (and has not) been measured
 
-Thresholds are **not universal constants**. The cosine cut-off (default 0.363) is the value OpenCV
-documents for SFace in its own example; it depends on the model, the data, image conditions and how
+Thresholds are **not universal constants**. The cosine cut-off for SFace (0.363) is the value OpenCV
+documents in its own example; it depends on the model, the data, image conditions and how
 "same" is defined, and it carries no guarantee for your images. The pHash cut-off (default 12/64) is a
 project default, not a standard. Nothing here establishes accuracy for any population, and **no
 demographic-fairness claim is made or supportable** from this repository.
@@ -112,6 +112,14 @@ prominence (size weighted by centrality); it is within 0.1 point of the oracle c
 subjects, and it warns when a second face is comparably prominent. It will still be wrong for a photo whose subject
 is small and off-centre among larger bystanders — crop such photos.
 
+### One face against many
+
+The table above is about one comparison. The app compares one face with every face on every page a search returns, so
+its threshold rises with that number. The method and the table are in [BENCHMARKS.md](../BENCHMARKS.md) B10, and
+`python scripts/many_faces.py` prints it. It uses the false match rates of this run and extrapolates below 1 in 1,000. To
+measure that tail, compare all pairs of different LFW identities instead of the 3,000 in `pairs.txt`; that has not been
+done.
+
 ### Still not measured
 
 IJB-C, CFP-FP, AgeDB, masks/occlusion datasets, age gaps, and any demographic breakdown: not available here. No
@@ -150,7 +158,6 @@ Environment: Python 3.13.13, OpenCV 5.0.0, Windows 11, Intel CPU (family 6 model
 | YuNet `detect` on a 640x480 synthetic image with no face, median of 20 | 9.9 ms (min 8.8, max 13.9) |
 | SFace `feature()` on a 112x112 input, median of 20 | 5.8 ms |
 | Offline stub `register` with 2 local candidates, whole process incl. interpreter start | 1.30 s |
-| Full test suite (578 tests, incl. in-process EVM, web API, real-model checks) | 32 s |
 | `scripts/evaluate_phash.py` (40 images, 12 transforms) | 0.66 s |
 
 The detection time is for an image without a face, so it excludes alignment and embedding. No candidate

@@ -1,7 +1,8 @@
 // FaceProof client-side verifier core. Pure functions, no DOM, no network (fetching is injected).
 //
 // Mirrors the Python verifier for the checks that need no secrets and no RPC:
-//   local integrity (restricted RFC 8785 + SHA-256), Ed25519 signature, image binding, OpenTimestamps.
+//   local integrity (restricted RFC 8785 + SHA-256), Ed25519 signature, image binding, the saved page of a
+//   finding, OpenTimestamps.
 // NOT done here: EVM registry lookups (need an RPC), face analysis (by design: the verifier never
 // touches a face), and perceptual hashing (exact SHA-256 only).
 //
@@ -306,6 +307,8 @@ export async function checkOts(anchor: any, recomputed: string, fetchHeader: Hea
 
 export interface VerifyOptions {
   image?: Uint8Array | null;
+  /** The saved page (page.warc.gz) of a finding. */
+  pageCopy?: Uint8Array | null;
   trustedKeys?: string[];
   requireImage?: boolean;
   fetchHeader?: HeaderFetcher;
@@ -373,6 +376,21 @@ export async function verifyRecord(record: any, opts: VerifyOptions = {}): Promi
     return done("inconclusive");
   }
 
+  // the saved page, for a record of a page that was found
+  const declaredPage = String(record.payload.page_copy?.file_sha256 ?? "").toLowerCase();
+  if (declaredPage) checks.page_copy = skipped("the saved page was not provided");
+  if (opts.pageCopy) {
+    if (!declaredPage) {
+      checks.page_copy = { status: "error", detail: "this record does not describe a saved page" };
+      return done("inconclusive");
+    }
+    if ((await sha256Hex(opts.pageCopy)) !== declaredPage) {
+      checks.page_copy = { status: "fail", detail: "the saved page is not the one the record describes" };
+      return done("failed");
+    }
+    checks.page_copy = { status: "pass", detail: "the saved page is byte-for-byte the one the record describes" };
+  }
+
   // signature
   const sig = await verifySignature(record, recomputed, opts.trustedKeys ?? []);
   if (sig.state === "valid" && sig.pinned === false) {
@@ -415,26 +433,55 @@ export async function verifyRecord(record: any, opts: VerifyOptions = {}): Promi
   return done("not_anchored");
 }
 
-// Block-header fetcher for browsers: cross-checks every reachable explorer; they must agree.
-export function explorerFetcher(bases: string[], doFetch: typeof fetch = fetch): HeaderFetcher {
-  return async (height: number) => {
-    const got: string[] = [];
-    const problems: string[] = [];
-    for (const base of bases) {
-      try {
-        const h = await doFetch(`${base}/block-height/${height}`);
-        if (!h.ok) throw new Error("HTTP " + h.status);
-        const blockHash = (await h.text()).trim();
-        if (!/^[0-9a-f]{64}$/.test(blockHash)) throw new Error("unexpected block hash");
-        const hd = await doFetch(`${base}/block/${blockHash}/header`);
-        if (!hd.ok) throw new Error("HTTP " + hd.status);
-        got.push((await hd.text()).trim());
-      } catch (e) {
-        problems.push(`${base}: ${(e as Error).message}`);
-      }
-    }
-    if (!got.length) throw new Error("no block explorer answered (" + problems.join("; ") + ")");
-    if (new Set(got).size > 1) throw new Error("block explorers disagree about the header at height " + height);
-    return fromHex(got[0]);
+// Block-header fetcher for browsers. The explorers are asked at the same time; those that answer must agree.
+// Once one has answered the others get `grace` ms more, and one that stays silent is not asked again.
+export function explorerFetcher(bases: string[], doFetch: typeof fetch = fetch, { limit = 15000, grace = 5000 } = {}): HeaderFetcher {
+  const silent = new Set<string>();
+  const ask = async (base: string, height: number) => {
+    const h = await doFetch(`${base}/block-height/${height}`);
+    if (!h.ok) throw new Error("HTTP " + h.status);
+    const blockHash = (await h.text()).trim();
+    if (!/^[0-9a-f]{64}$/.test(blockHash)) throw new Error("unexpected block hash");
+    const hd = await doFetch(`${base}/block/${blockHash}/header`);
+    if (!hd.ok) throw new Error("HTTP " + hd.status);
+    return (await hd.text()).trim();
   };
+  return (height: number) =>
+    new Promise<Uint8Array>((resolve, reject) => {
+      const got: string[] = [];
+      const problems = new Map([...silent].map((base) => [base, "no answer"]));
+      const waiting = new Set(bases.filter((base) => !silent.has(base)));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        for (const base of waiting) {
+          silent.add(base);
+          problems.set(base, "no answer");
+        }
+        if (!got.length) reject(new Error("no block explorer answered (" + [...problems].map(([b, p]) => `${b}: ${p}`).join("; ") + ")"));
+        else if (new Set(got).size > 1) reject(new Error("block explorers disagree about the header at height " + height));
+        else resolve(fromHex(got[0]));
+      };
+      if (!waiting.size) return finish();
+      timer = setTimeout(finish, limit);
+      for (const base of [...waiting])
+        ask(base, height)
+          .then(
+            (header) => {
+              if (settled) return;
+              if (got.push(header) > 1) return;
+              clearTimeout(timer);
+              timer = setTimeout(finish, grace);
+            },
+            (e: Error) => void problems.set(base, e.message),
+          )
+          .then(() => {
+            if (settled) return;
+            waiting.delete(base);
+            if (!waiting.size) finish();
+          });
+    });
 }

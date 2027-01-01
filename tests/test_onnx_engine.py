@@ -163,6 +163,20 @@ class TestSelectionAndThresholds:
         loaded = load_settings(empty)
         assert loaded.face_threshold_explicit is True and loaded.face_cosine_threshold == 0.4
 
+    def test_a_file_copied_from_the_old_template_does_not_hold_the_new_defaults_back(self, monkeypatch, tmp_path):
+        from src.config import load_settings
+
+        def read(text):
+            for name in ("FACE_COSINE_THRESHOLD", "MAX_CANDIDATES", "CHAIN_NAME"):
+                monkeypatch.setenv(name, "x")  # so that whatever the file sets is taken back after the test
+                monkeypatch.delenv(name)
+            (tmp_path / "a.env").write_text(text, encoding="utf-8")
+            loaded = load_settings(tmp_path / "a.env")
+            return loaded.face_threshold_explicit, loaded.max_candidates, loaded.chain_name
+
+        assert read("FACE_COSINE_THRESHOLD=0.363\nMAX_CANDIDATES=25\nCHAIN_NAME=mine\n") == (False, 1500, "mine")
+        assert read("FACE_COSINE_THRESHOLD=0.4\nMAX_CANDIDATES=30\n")[:2] == (True, 30)  # somebody chose these
+
 
 have_weights = all((MODELS / "insightface" / f).is_file() for f in ("det_10g.onnx", "w600k_r50.onnx"))
 

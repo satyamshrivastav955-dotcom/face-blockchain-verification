@@ -1,385 +1,233 @@
-<div align="center">
+# FaceProof
 
-<img src="assets/readme/hero.svg" alt="FaceProof: the receipts for where an image appeared" width="100%"/>
+**Where on the web is this face? One photo in, a list of links out, and proof of the pages that matter.**
 
-<br/>
+Put down a photo of a star, of yourself, or any other. FaceProof searches the web and the big platforms for it, opens every picture that comes back, measures the faces in it on your computer, and lists the pages by platform. A page that matters can be kept as evidence with a date nobody can move. There is no account and no server behind it.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-24364f?style=flat-square&labelColor=211c16)
-![OpenCV](https://img.shields.io/badge/OpenCV-YuNet%20%2B%20SFace-2e5842?style=flat-square&labelColor=211c16)
-![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-SCRFD%20%2B%20ArcFace-86281f?style=flat-square&labelColor=211c16)
-![C2PA](https://img.shields.io/badge/C2PA-content%20credentials-9e6b14?style=flat-square&labelColor=211c16)
-![Solidity](https://img.shields.io/badge/Solidity-0.8.24-24364f?style=flat-square&labelColor=211c16)
-![Registry v3](https://img.shields.io/badge/registry%20v3-tested%2C%20not%20deployed-7a6f5d?style=flat-square&labelColor=211c16)
+[**Try the example in your browser**](https://satyamshrivastav955-dotcom.github.io/face-blockchain-verification/) · [Check a proof file](https://satyamshrivastav955-dotcom.github.io/face-blockchain-verification/verifier/) · [Install](#install) · [Measured results](#measured-results) · [What it can't do](#what-it-cant-do)
 
-**Image provenance, kept on file.**<br/>
-Seal a signed, time-stamped description of an image that anyone can check in their own browser without trusting you, and never claim to know who is in it. Optionally, trace where an image appeared and say plainly whether a hit is a *face match* or only *image similarity*.
+![The desk: a case file with a portrait, and red strings to four photos of the same face, each tagged with its score](assets/readme/desk.webp)
 
-[**Live showcase**](https://satyamshrivastav955-dotcom.github.io/face-blockchain-verification/) · [Landing page](#the-app) · [Pipeline](#the-pipeline) · [Measured results](#measured-results) · [Quickstart](#quickstart) · [CLI](#cli) · [Security](#security-and-privacy) · [Limits](#what-is-not-done-and-what-is-not-claimed)
+<sub>The built-in example. The portraits are in the public domain: Grace Hopper (US Navy) and Eileen Collins (NASA). `python scripts/capture_screenshots.py` takes these pictures from the running program.</sub>
 
-</div>
+## What it does
 
-> [!IMPORTANT]
-> **This is an image-provenance tool, not an identity-recognition product.** It never maps a face to a person. A record says *what the pipeline measured* and *that its hash was registered at a time*. It does not prove a claim is true, that a page is authentic, or who appears in a photograph.
+There are three things to look for:
 
----
-
-## The core: attest, then verify anywhere
-
-```bash
-python -m src.main keygen --out ~/faceproof-key.pem                 # once; keep it outside the repo
-SIGNING_KEY_FILE=~/faceproof-key.pem python -m src.main attest --image photo.jpg --sign \
-    --anchor ots --consent-timestamp-calendars                      # sends only the 32-byte record hash
-python -m src.main ots-upgrade --record output/attestation.json     # hours later: adds the Bitcoin attestation
-python -m src.main verify --record output/attestation.json --image photo.jpg --require-image --trusted-key <author public key>
-```
-
-`attest` never detects, embeds or compares a face, and works with no network at all unless you ask for a timestamp. The record holds the file's SHA-256, a pHash, the
-C2PA state, and any *declared* synthetic-media metadata. It holds no face data and no filename. A signature says which key authored it; a Bitcoin timestamp (OpenTimestamps) says the record
-existed by a block; the exact image binding says it is *that file*. Each is a separate, individually reported check, and a missing one is never a pass.
-
-<div align="center">
-<img src="assets/readme/verifier.png" alt="The static verifier page showing a verified record, four passing checks and the network log" width="620"/>
-
-<sub>The static verifier (<code>web/dist-verifier</code>), checking the generated <i>test vectors</i> (a test key and a <b>fabricated</b> block header, not real evidence). It runs entirely in the browser; the log lists every request it made.</sub>
-</div>
-
-**Tamper demonstration** (offline, real code, six forgeries, exit 0 only if all are rejected):
-
-```bash
-python -m src.main tamper-demo --suite attestation --image tests/data/query.png
-```
-
-```text
-  [OK] control                  CONTROL   hash, signature and image all pass
-  [OK] 1 naive edit             REJECTED  [local_integrity] the payload does not match its stored hash
-  [OK] 2 re-sealed edit         REJECTED  [signature] signature covers a different hash than the payload now has
-  [OK] 3 forged by another key  REJECTED  [signature] valid signature, but by a key that is not in the trusted set (...)
-  [OK] 4 one pixel edited       REJECTED  [image_binding] image digest differs from the record
-  [OK] 5 re-encoded copy        REJECTED  [image_binding] image digest differs ... (pHash distance 10/64: visually the same, not the attested bytes)
-  [OK] 6 signature stripped     REJECTED  [signature] a trusted key was required but the record is unsigned
-```
-
-**Measured, on real photographs** (300 LFW sources; full tables, intervals and limits in [BENCHMARKS.md](BENCHMARKS.md) B7). The 12-way mean is not reported; read the table, not a headline.
-The near-copy test (pHash OR geometric) accepted **every edited copy at >= 99%** for all 12 transformations (identical, JPEG q50/q20, resize 50%/25%, blur, brightness, crop 90%/70%, rotate 10 degrees, mirror, screenshot-like re-capture; 99.0% [97.1, 99.7] for the screenshot-like one, 100% for the rest),
-and accepted **0 of 600 unrelated photos** (95% upper bound about 0.5%). pHash alone misses crops, rotations, mirrors and screenshots; the geometric stage is what recovers them. Exact SHA-256 binding accepted 0 of 3,300 edited copies, by design.
-This says nothing about phone photos, screenshots of text or UI, logos or repeated textures (where false matches are likeliest), or stacked edits.
-
-Threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Privacy and legal posture (incl. India's DPDP Act, from secondary sources): [docs/PRIVACY.md](docs/PRIVACY.md).
-
-## At a glance
-
-<table>
-<tr>
-<td width="33%" valign="top">
-
-**Honest evidence**<br/>
-Every accepted candidate carries exactly one label: *face match* or *image derivative*. A hash-only match is never described as a face match, and a check that could not run is *inconclusive*, never a pass.
-
-</td>
-<td width="33%" valign="top">
-
-**Local by default**<br/>
-Detection, embedding, re-checking, hashing and verification run on your machine. Search and public upload are opt-in, per run, with the exact data flow shown first.
-
-</td>
-<td width="33%" valign="top">
-
-**Measured, not claimed**<br/>
-Models are benchmarked on public LFW, stress-tested, and the raw results are in the repo. What was *not* measured is listed as plainly as what was.
-
-</td>
-</tr>
-</table>
-
-## The app
-
-A local web app over the same pipeline — React + TypeScript frontend, FastAPI backend, loopback-only. Nothing in it is mocked: stages, scores, records and manifests are the pipeline's real output.
-
-<div align="center">
-<img src="assets/readme/landing_hero.png" alt="FaceProof landing page" width="860"/>
-</div>
-
-<details>
-<summary><b>Watch a full run</b> — mount an image, examine, seal, then examine the sealed record</summary>
-<br/>
-<div align="center">
-<img src="assets/readme/demo.gif" alt="Recorded demo run: mount the synthetic sample, begin examination, examine the sealed record" width="760"/>
-
-<sub>Real capture of the app in <b>demo mode</b> (stub engine, synthetic fixture, simulated ledger), produced by <code>scripts/capture_screenshots.py</code>.</sub>
-</div>
-</details>
-
-<table>
-<tr>
-<td width="50%" valign="top">
-<img src="assets/readme/workspace_intake.png" alt="Case file: image mounted, disclosure and consent notice"/>
-<sub><b>Open a case.</b> Image mounted; the disclosure notice states exactly what a provider would receive before anything is sent.</sub>
-</td>
-<td width="50%" valign="top">
-<img src="assets/readme/examination.png" alt="Record examination: six numbered checks and a VERIFIED stamp"/>
-<sub><b>Examine a record.</b> Six numbered checks resolve one by one; <i>NOT CHECKED</i> and <i>COULD NOT RUN</i> are never shown as a pass.</sub>
-</td>
-</tr>
-</table>
-
-<details>
-<summary><b>A finished case</b> — proceedings, schedule of candidates, finding sheet</summary>
-<br/>
-<div align="center"><img src="assets/readme/workspace_result.png" alt="Finished case: schedule of candidates with rejections kept, and the finding sheet with seal and stamp" width="560"/></div>
-<sub>Rejections stay in the schedule. The finding carries its statement, its reservations, the engine and licence, the content-credentials state and the seal. This demo run is labelled <i>test-only</i> and <i>simulated</i> because it is.</sub>
-</details>
-
-```bash
-pip install -r requirements-web.txt -c constraints.txt
-(cd web && npm ci && npm run build)
-python -m src.web            # http://127.0.0.1:8765, loopback only
-python -m src.web --demo     # adds the stub engine + synthetic fixture, labelled on every screen
-```
-
-### Public showcase website
-
-The local web app above is strictly local-first and loopback-only. For public presentation, a decoupled static showcase website is located in [`showcase/`](showcase/) and configured for GitHub Pages deployment. It contains zero backend dependencies, zero private credentials, and communicates architectural concepts and benchmarks cleanly. See [docs/SHOWCASE_DEPLOYMENT.md](docs/SHOWCASE_DEPLOYMENT.md).
-
-## The pipeline
-
-<div align="center">
-<img src="assets/readme/pipeline.svg" alt="Pipeline: detect, embed, search, download, re-examine, seal, anchor, with where each stage runs" width="100%"/>
-</div>
-
-| Stage | What it does | Why this way |
+| Look for | You get | It asks for |
 |---|---|---|
-| **Detect** | SCRFD-10G with 5-point landmarks, multi-scale letterbox, low-threshold retry when nothing is found | Current detector generation; recovers hard faces without extra inference |
-| **Embed** | Least-squares similarity alignment → ArcFace (R50 / R100), 512-d, flip test-time augmentation, ONNX Runtime (CUDA if present) | ArcFace-family accuracy; `opencv` (YuNet + SFace) remains the permissive default |
-| **Subject** | Face with the highest *prominence* (size × centrality); warns when a second face is comparable | Measured: "largest face" is wrong often enough to cost 2.4 points of accuracy |
-| **Search** | Reverse-image provider returns *leads*, never findings | Needs explicit consent; failures are errors, never "no match" |
-| **Download** | SSRF-guarded (IP-pinned, redirect-checked, size/pixel-bounded), bounded parallel pool | 4× faster at simulated latency; results still consumed in order |
-| **Re-examine** | Face cosine, geometric verification (SIFT + RANSAC), pHash — per candidate | Three tiers of evidence, each labelled for what it can and cannot show |
-| **Seal** | Restricted RFC 8785 canonical JSON → SHA-256; schema `faceverify/v2` | Deterministic, honestly named; old records still verify under their own rules |
-| **Anchor** | One transaction per record, or one Merkle root for many | Hash + keccak256(URL) only; never a face, vector or URL |
+| **This photo** | Copies of it, also cropped, mirrored or saved again | Nothing. Works for any photo |
+| **A famous person** | Photos of them, across the web and the big platforms | Their name. The face has to match the pictures [Wikidata](https://www.wikidata.org) has of them |
+| **Me** | Photos with your face in them | A camera check: you turn your head four times, in an order drawn at random |
 
-### Evidence ladder
+Then, for each of them:
 
-<div align="center">
-<img src="assets/readme/evidence_ladder.svg" alt="Evidence ladder: face match, geometric image derivative, pHash image derivative" width="100%"/>
-</div>
+1. **Search.** Google Lens looks for the picture. For a famous person, Google Images also looks for the name, on the whole web and once each on Instagram, Facebook, X, YouTube, TikTok, Reddit, LinkedIn and Pinterest. TinEye works as well, for copies of a photo.
+2. **Measure.** Search engines guess. FaceProof opens up to 1,500 pictures, finds every face in them and measures each one itself. Strangers are put aside.
+3. **List.** The pages that are left, sorted by platform, to open, to copy, or to save as a spreadsheet.
+4. **Keep.** For a page that matters, it saves what the server sent, not a screenshot that anyone could draw. The page, the picture and the measurement are sealed together, and the seal goes into a Bitcoin block.
+5. **Report.** If it is your face or your photo, it also writes the takedown letter. You read it and send it yourself.
 
-* **Geometric verification** recovers what a 64-bit pHash misses — crops, rotations, mirrored copies — and is *explainable*: the record stores how many local features agree on one transform. It was validated on synthetic images only; repeated textures, text and logos in real photos can create spurious matches (stated in the record's reservations).
-* **C2PA Content Credentials** on the source and matched image are read as independent provenance evidence. `valid` means signature and hashes verify, **not** that the signer is trusted (reported separately); `absent` proves nothing; `ai_generated` is only what the signer's manifest declares.
-* Selection among candidates is deterministic: face match → social domain → higher cosine → lower pHash → provider position → URL, independent of input order.
+You can also skip the search and lay down photos that you found yourself. That needs no key, no camera and no internet.
+
+| Two faces, one score, and your answer | A letter ready to send |
+|---|---|
+| ![A photo from a page next to the photo on file, with the score and the question whether it is the same person](assets/readme/plate.webp) | ![A finding in the evidence locker with its takedown letter](assets/readme/letter.webp) |
+
+## Install
+
+### On Windows, without Python
+
+Get `FaceProof-3.0.0-windows.zip` (111 MB) from the [releases page](https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification/releases), extract it and double-click **FaceProof**. If there is no release for this version yet, [build it](#building-the-windows-app).
+
+The app isn't signed with a paid certificate, so Windows may say "Windows protected your PC" the first time. If the ZIP came from this project's own page, choose *More info*, then *Run anyway*.
+
+### From the source code
+
+This works on Windows, macOS and Linux with Python 3.11 to 3.13 and Node.js 24.
+
+```bash
+git clone https://github.com/satyamshrivastav955-dotcom/face-blockchain-verification
+cd face-blockchain-verification
+pip install -r requirements-web.txt -c constraints.txt
+python scripts/fetch_models.py
+npm --prefix web ci
+npm --prefix web run build
+npm --prefix web run build:verifier
+python -m src.web --open
+```
+
+It opens at `http://127.0.0.1:8765`. The example and your own photos work right away. A web search needs your own key from [SerpApi](https://serpapi.com) or [TinEye](https://services.tineye.com), which you can enter in the app. SerpApi's free plan has 250 searches a month. A famous person on every platform uses 12 of them, or 4 without the platforms; a photo or your own face uses 2.
+
+`python scripts/sandbox.py` starts the same program with a temporary locker and a simulated Bitcoin, to try everything without sending anything.
 
 ## Measured results
 
-<div align="center">
-<img src="assets/readme/benchmark.svg" alt="Benchmark: SFace versus ArcFace on LFW, accuracy, true accepts at FAR 1e-3, stressed probes and latency" width="100%"/>
-</div>
+The commands, the intervals and what was not measured are in [BENCHMARKS.md](BENCHMARKS.md).
 
-Full LFW protocol (6,000 pairs, 7,701 **raw, unaligned** images through the full detect → align → embed path), 10-fold cross-validated. The chart is drawn from [`docs/results/lfw_benchmark.json`](docs/results/lfw_benchmark.json) by `scripts/make_readme_assets.py`; reproduce with `scripts/benchmark_face.py`.
+| Question | Result | Data |
+|---|---|---|
+| Are these two photos the same person? | **99.65%** right with ArcFace-R50, 99.32% with the engine it comes with (SFace) | LFW, 6,000 pairs, 10-fold |
+| Is this an edited copy of my photo? | **3,597 of 3,600** recognised: cropped, tilted, mirrored, blurred, shrunk, re-saved or put into a screenshot | 300 LFW photos, 12 versions each |
+| Does it take an unrelated photo for a copy? | **0 of 600** (at most about 0.5%) | LFW |
+| What does a real search for a famous person bring? | **803 links** to pages that show her face, out of 1,126 suggested. Her photo alone finds 440 of them, her name 80 more, asking each platform another 283 | One search, one person: Grace Hopper, 1 January 2027 |
+| Can a tilted print pass a turn to the side? | **0 of 304,531** pairs of tilts with ArcFace, 25 of 468,700 with SFace. The check needs a turn to each side | Two portraits, a simulated camera |
 
-| | SFace (MIT / Apache-2.0) | ArcFace-R50 | ArcFace-R100 |
+### 99.65% of what?
+
+LFW compares two photos at a time. A search compares one face with everyone on every page it brings back, and each of them is one more chance for a stranger to look alike. With one fixed threshold, this is the chance that at least one stranger is called a match:
+
+| Faces compared | SFace, fixed at 0.363 | ArcFace-R50, fixed at 0.25 | Either, with FaceProof's moving line |
 |---|---|---|---|
-| 10-fold accuracy | 99.32% ± 0.36 | **99.65% ± 0.29** | 99.63% ± 0.29 |
-| EER | 0.83% | **0.60%** | 0.67% |
-| True accepts @ FAR 1e-3 | 98.47% | **99.33%** | 99.30% |
-| Probe downscaled 5× | 94.3% | **99.5%** | 99.3% |
-| Probe rotated 30° | 90.2% | **99.7%** | 99.5% |
-| Latency, 1280 px | 169 ms (CPU) | **21 ms (GPU)** | 26 ms (GPU) |
+| 1 | 0.09% | 0.04% | the same |
+| 25 | 2.1% | 0.9% | 1% or less |
+| 100 | 8.3% | 3.6% | 1% |
+| 1,000 | 58% | 31% | 1% |
 
-**Read this honestly.** LFW is near-saturated — the clean-accuracy gap is small and R100 is not better than R50 here; the stressed probes and the FAR-1e-3 point are where the newer models clearly separate. The GPU/CPU latency comparison is of *setups* (RTX 4050 laptop GPU vs this CPU), not of models. Each stress cell is 600 pairs, so ~1-point differences are noise. SFace's documented threshold (0.363) landed almost exactly on its measured FAR-1e-3 point (0.359) — an independent sanity check. IJB-C, CFP-FP, AgeDB, masks, age gaps and any demographic breakdown were **not** measured, and no fairness claim is made. Details and every caveat: [docs/EVALUATION.md](docs/EVALUATION.md).
+So the line for a *match* rises with the number of faces compared. A score between the old line and the new one is shown as *possibly the same*. [`src/verification/odds.py`](src/verification/odds.py) does this, and `python scripts/many_faces.py` prints the table.
 
-> [!WARNING]
-> **Licences.** The ArcFace/SCRFD weights come from the InsightFace project for **non-commercial research use only**. The licence is written into every record and printed by the CLI; the default engine (`opencv`) is permissively licensed.
+It is worked out from 3,000 LFW pairs of different people, and rates below 1 in 1,000 are extrapolated. A search engine also returns people who look alike, which is harder than LFW. That is why the last word is yours.
 
-### Merkle-batched anchoring
+## Why a blockchain
 
-<div align="center">
-<img src="assets/readme/merkle.svg" alt="Merkle batch: one transaction anchors many records; each record keeps a logarithmic inclusion proof" width="100%"/>
-</div>
+You could make a file today and say you made it in March. Evidence you made yourself needs a date that you don't control.
 
-`register --anchor-mode batch` seals records without anchoring; `anchor-batch` registers one RFC 6962 root for all of them and writes each record its inclusion proof. The leaf binds the URL commitment, so a valid proof also proves the URL matches. Measured on an in-process EVM: one record **74,464** gas; a batch of 1 **74,174**; a batch of 1,000 **74,186** — about **74 gas per record**. Real chains add calldata and L1-data fees, which this does not model. The tree matches Certificate Transparency reference values, an independent implementation and exhaustive proofs. **Registry v3 is compiled and tested, not deployed** — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+FaceProof hashes everything it sealed into 32 bytes and sends only that, through [OpenTimestamps](https://opentimestamps.org), into a Bitcoin block. It costs nothing and needs no wallet. After that, nobody can move the date, including you, and nobody has to trust FaceProof: the proof file can be checked in [any browser](https://satyamshrivastav955-dotcom.github.io/face-blockchain-verification/verifier/) or with the standard OpenTimestamps tools.
 
-## Quickstart
+A real one is in [`docs/examples`](docs/examples/README.md), confirmed in Bitcoin block 974343:
 
 ```bash
-python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt -c constraints.txt       # tested, pinned versions
-python scripts/fetch_models.py                           # OpenCV Zoo models, SHA-256 verified
-python -m src.main doctor --offline
+python -m src.main verify --record docs/examples/live-ots-attestation.json --image tests/data/query.png
 ```
 
-**Offline demo — no network, no keys, no gas.** Exercises everything except real recognition, a real search and a real chain, and cannot be mistaken for the real thing: the record is labelled test-only and simulated.
+The Solidity registry from the first version is still here, as an option on the command line. It is tested on an in-process EVM and has never been deployed.
 
-```bash
-python -m src.main register --image tests/data/query.png --fixture tests/data/candidates.json \
-    --engine stub --allow-offline-stub --dry-run
-python -m src.main verify --record output/verification.json --dry-run
+## What leaves your computer
+
+| When you | It sends | To |
+|---|---|---|
+| Compare your own photos, or run the example | Nothing | |
+| Do the camera check | Nothing. The pictures go to the program on your computer and are not stored | |
+| Say who a famous person is | The name, not the photo | Wikidata. Its pictures of them come from Wikimedia Commons and are compared on your computer |
+| Search the web | A copy of the photo without its metadata, and for a famous person the name | SerpApi and through it Google, or TinEye, after you agree. SerpApi says the link to an uploaded photo expires after 10 minutes |
+| Look at the results | A normal request for each picture | The websites that were found |
+| Keep a page as evidence | A normal visit to that page | The page's own server |
+| Ask for a second copy | The address of the page | The Internet Archive |
+| Lock evidence | A 32-byte hash | Public OpenTimestamps servers |
+| Check a lock | A Bitcoin block number | Two public block explorers |
+
+Photos, faces and face vectors stay in memory and are gone when you close the case. Only the pages you confirmed, and photos of your own that you put on record, are stored, in `~/.faceproof`. The program listens on your own machine only and has **no login**, so don't expose it to a network. More: [privacy](docs/PRIVACY.md), [threat model](docs/THREAT_MODEL.md).
+
+## What it can't do
+
+- **Find every page.** It finds what Google or TinEye has seen. Private accounts are never in there, and of Instagram and Facebook only a part. "Not found" doesn't mean "not there".
+- **Tell you who a stranger is.** You say who it is and it checks that. It follows a face only if the face is famous or your own; for anybody else it finds copies of the one photo.
+- **Tell twins apart.** They beat any threshold. That is one reason it asks you.
+- **Stop a prepared attacker.** A live face swap fed in as a camera would pass the check, and so would someone who edits the code. It makes the honest way the easy one; it is not a bank's identity check. It was tested against prints, not yet on a group of people.
+- **Prove who sent the page.** You made the copy. For a second witness, it can ask the Internet Archive for one of its own.
+- **See every page as you do.** Pages drawn by scripts or shown only to signed-in visitors are saved mostly empty. The picture that was measured is stored either way.
+- **Work equally well for everyone.** Accuracy was measured on LFW, which is not balanced, and not per group.
+
+It has not had an independent security audit, and it is not legal advice.
+
+## How it works
+
+```mermaid
+flowchart LR
+  photo[Your photo] --> face["Find and measure the face<br/>YuNet + SFace, or SCRFD + ArcFace"]
+  face --> aim{"What are you<br/>looking for?"}
+  aim -- this photo --> search
+  aim -- a famous person --> wiki{"Matches Wikidata's<br/>pictures of them?"}
+  aim -- me --> live{"Same face at the camera,<br/>and it has depth?"}
+  wiki -- yes --> search["Google Lens, Google Images,<br/>8 platforms, after you agree"]
+  live -- yes --> search
+  search --> pages["Download the pictures<br/>guarded, on your computer"]
+  pages --> measure["Measure every face,<br/>or line up the photos"]
+  measure --> line{"Above the line for<br/>this many faces?"}
+  line --> links["Links by platform<br/>copy, spreadsheet"]
+  links --> you{You: is it right?}
+  you -- yes --> seal["Page as a web archive + measurement<br/>canonical JSON, SHA-256"]
+  seal --> btc["Bitcoin<br/>through OpenTimestamps"]
+  seal --> letter[Takedown letter]
+  btc --> proof["Proof file,<br/>checked in any browser"]
 ```
 
-Real excerpt from running exactly that (this checkout, 2026-10-30):
+- **A famous person** is somebody with a Wikidata entry, articles in at least five languages and a picture there, who is an adult or no longer alive. The face in your photo has to match those pictures at the strict line, so a made-up name doesn't open the search.
+- **The camera check** measures depth. When a head turns, the nose slides across the rest of the face; on a tilted print everything moves together. Two independent measurements have to agree: the five points of the face detector, and whether the pixels fit one flat sheet. The order of the turns is random, and a wrong turn starts over.
+- **Copies of the photo** are found by a perceptual hash, and by matching SIFT features and fitting one geometric transform with RANSAC. "Same face" and "same photo" are different findings and are never mixed.
+- **Downloads** come from addresses that strangers chose, so they are treated as hostile: IP pinning, redirects checked again, no private networks, and limits on size, pixels and time.
+- **A record** is canonical JSON (a restricted RFC 8785 profile) hashed with SHA-256. It holds the scores, the line, the number of faces, the model hashes, the hash of the saved page and your answer. Change one character and the check fails.
+- **The checker** is a separate page of about 23 KB with no libraries in it. Its security policy forbids every host but the two block explorers, and it lists each request it makes. A check that can't run is *inconclusive*, never a pass.
 
-```text
-    C2PA Content Credentials: absent (absence proves nothing)
-  [1/2] x.com: FACE MATCH  cos=1.0000  pHash= 8/64  faces=1  [social]
-  [2/2] example.org: rejected    cos=-0.0494  pHash=37/64  faces=1
-  [OK] payload canonicalized (3385 bytes, sha256-jcs-rfc8785-restricted-v1)
--> Anchoring (SIMULATED local chain)
-  [OK] RECORD VERIFIED: UNMODIFIED, ANCHORED, URL COMMITMENT MATCHES
-    Passed: hash recomputation, chain anchor, URL commitment.
-    Not checked: image_binding, evidence_bundle, merkle_inclusion.
-    SIMULATED: this was checked against a local JSON file, NOT a blockchain.
-    TEST-ONLY: the record itself came from a stub engine/fixture.
-```
+More detail: [design of each stage](docs/PIPELINE.md), [record format](docs/RECORD_FORMAT.md), [decisions and why](docs/DECISIONS.md), [evaluation](docs/EVALUATION.md).
 
-(The stub scores 1.0000 because its "face" is the whole synthetic image — that is why it is called a stub.)
+## Better face models
 
-**Higher-accuracy engines (optional, non-commercial weights):**
+`fetch_models.py` gets OpenCV's YuNet (MIT) and SFace (Apache-2.0), which may be used for anything. `python scripts/fetch_insightface.py` adds SCRFD and ArcFace. They are more accurate, above all on small and tilted faces, but their weights are for **non-commercial research only**. The program picks the best one it finds and writes its name, hash and licence into each record.
 
-```bash
-python scripts/fetch_insightface.py        # SCRFD + ArcFace; checksum-pinned, atomic
-python -m src.main register --image photo.jpg --engine auto ...   # best available; r50 preferred
-```
-
-**A real run** sends data to third parties, so it needs flags that say so:
-
-```bash
-python -m src.main register --image photo.jpg --consent-external-search --image-url https://you.example/photo.jpg
-```
-
-Without consent the command prints what *would* be sent and stops — `nothing has been sent`.
-
-## CLI
+## Command line
 
 | Command | Purpose |
 |---|---|
-| `keygen` · `attest` | Create an Ed25519 key; seal an image-only record (no face, no network by default), optionally `--sign` and `--anchor ots` |
-| `ots-upgrade` | Fetch the Bitcoin attestation for a pending OpenTimestamps record |
-| `c2pa-embed` · `c2pa-check` | Embed a signed C2PA manifest that references a record; read Content Credentials (with your own trust anchors) |
-| `register` | Full pipeline (face trace); `--engine`, `--anchor-mode single\|batch`, `--require-face-match`, `--minimal-evidence`, consent flags |
-| `anchor-batch` | One Merkle-root transaction for many sealed records (needs registry v3) |
-| `verify` | Recompute, bind to an image, check the bundle, look up the chain; `--json` for machines |
-| `tamper-demo` | `--suite record`: naive vs re-sealed edit (needs a ledger). `--suite attestation --image X`: six offline forgeries |
-| `search` | Search stage only |
-| `doctor` | Readiness; never prints a secret |
-| `purge-evidence` | Delete old local bundles (dry run by default) |
-| `deploy` | Compile / deploy the registry; refuses to spend gas without `--yes` |
+| `search`, `register` | Search the web for a photo. `--famous "Name"` looks for a famous person instead. `register` also measures what comes back, writes the links with `--links links.csv` and seals the best match as a record; its `--live-check` looks for your own face |
+| `verify` | Check a record, optionally with its image (`--image`) and an expected signer (`--trusted-key`); `--json` for scripts |
+| `keygen`, `attest`, `ots-upgrade` | Make a signing key; seal one photo of your own; finish a waiting timestamp |
+| `c2pa-embed`, `c2pa-check` | Write and read Content Credentials |
+| `anchor-batch`, `deploy` | Optional: register records on an EVM chain |
+| `tamper-demo` | Try to forge a record in six ways and show each one being rejected |
+| `purge-evidence`, `doctor` | Delete old search files; check the setup |
 
-| Exit | Meaning |
-|---|---|
-| 0 | verified / success |
-| 1 | error (config, consent refused, provider failure, malformed record) |
-| 2 | local failure: modified payload, wrong image, bad bundle, unsupported algorithm |
-| 3 | not anchored |
-| 4 | anchor conflict (URL commitment or inclusion proof) |
-| 5 | no confirmed match |
-| **6** | **inconclusive** — a required check could not run (RPC down, incompatible contract, failed lookup). Never a pass. |
+Run them as `python -m src.main <command>`. `verify` exits with 0 when everything passed, 2 when the record or image was changed, 3 when there is no confirmed timestamp, 4 when an anchor conflicts and 6 when a check could not run. `register` exits with 5 when it finds no match. Any other error is 1.
 
-## Security and privacy
+## Settings
 
-<details>
-<summary><b>Network:</b> SSRF-guarded fetching of untrusted URLs</summary>
-
-Only `http(s)` on ports 80/443, no credentials; every hop including redirects (max 3, manual, loop-checked) is re-validated; every resolved address must be globally routable (IPv4/IPv6, mapped/6to4/NAT64/Teredo unwrapped); the TCP connect is **pinned to the validated IP** (DNS-rebinding); proxies and environment are ignored; 25 MiB, 20 s per request, 45 s total, image content types only. Headers are read before decoding (≤ 16384 px per side, ≤ 50 MP). A real loopback server is unreachable through the guarded session (tested). *Residual:* trusts the OS resolver; a public host can still serve hostile content.
-</details>
-
-<details>
-<summary><b>Consent:</b> nothing leaves the machine without a flag</summary>
-
-External search and public upload each need their own flag; `PUBLISH_PROVIDER` defaults to `none`; the disclosure names the service and what it receives. No retention or deletion promise is made for any third party. `--minimal-evidence` keeps no face crops or downloaded bytes; rejected candidates' bytes are never kept; `purge-evidence` removes old bundles.
-</details>
-
-<details>
-<summary><b>Chain:</b> what goes on the public ledger</summary>
-
-Calldata is exactly selector + two `bytes32` (single) or selector + root + size (batch); events carry only hashes. The URL is never sent — only `keccak256(url)`, which is not secret against guessing and does not prove authenticity. Embeddings are never saved, sent or written on-chain; the stored fingerprint is a *commitment*, not anonymisation. Duplicate, zero and unknown cases, chain-id mismatch, reverted receipts and RPC timeouts are all tested on an in-process EVM.
-</details>
-
-<details>
-<summary><b>Verification fails closed</b></summary>
-
-`verified` requires every check the claim needs to have run **and passed**. An unreachable chain, a v1/incompatible contract or a failed commitment lookup is *inconclusive* (exit 6). Unknown integrity algorithms fail; historical records verify under their original rules and are never re-interpreted. Canonicalization is a *restricted* RFC 8785 profile and is named as such.
-</details>
-
-<details>
-<summary><b>Web app</b></summary>
-
-Loopback by default; `Host`/`Origin` checks; uploads ≤ 10 MiB validated as bounded images; one worker and a short queue; per-job temp directories deleted on request, after 1 h and on shutdown; only whitelisted artefacts served; real-chain writes need `--allow-chain-writes`; no stack traces or secrets in responses. There is **no authentication**: do not expose it.
-</details>
-
-## Configuration
+The app's Settings page has what most people need. These environment variables, or lines in `.env`, cover the rest; [`.env.example`](.env.example) lists all of them.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SEARCH_PROVIDER` | `serpapi_lens` | `serpapi_lens` · `tineye` · `local_fixture` (offline) |
-| `SERPAPI_KEY` / `TINEYE_API_KEY` | – | provider keys |
-| `PUBLISH_PROVIDER` | `none` | public image host, only with `--consent-public-upload` |
-| `RPC_URL` · `CHAIN_ID` · `CHAIN_NAME` · `EXPLORER_BASE` | Base Sepolia | target chain; chain-id mismatch is refused |
-| `PRIVATE_KEY` | – | **burner** key; only for deploy/register, never for verification |
-| `SIGNING_KEY_FILE` | – | Ed25519 PEM used by `--sign` (outside the repo) |
-| `OTS_CALENDARS` · `OTS_EXPLORERS` | public defaults | OpenTimestamps calendars; block-explorer APIs for header checks |
-| `C2PA_TRUST_ANCHORS_FILE` | – | PEM of C2PA trust anchors you downloaded; empty = no signer is ever trusted |
-| `CONTRACT_ADDRESS` | – | a registry v2 or v3 deployment (v1 is detected and rejected) |
-| `FACE_COSINE_THRESHOLD` | per engine | if unset, each engine's benchmarked default (SFace 0.363, R50 0.25, R100 0.28) |
-| `PHASH_MAX_DISTANCE` | `12` | 0–64 |
-| `MAX_CANDIDATES` | `25` | 1–100 |
-| `EVIDENCE_RETENTION_DAYS` | `0` | default for `purge-evidence`; nothing is deleted automatically |
-| `PROJECT_DIR` | repo root | where `models/`, `output/`, `evidence/` live |
+| `FACEPROOF_DATA_DIR` | `~/.faceproof` | Where the evidence and the signing key live. Back it up |
+| `SERPAPI_KEY`, `TINEYE_API_KEY` | | Search keys |
+| `FACE_ENGINE` | `auto` | `opencv`, `arcface-r50`, `arcface-r100`, or the best one present |
+| `MAX_CANDIDATES` | `1500` | How many pages of one search are opened and compared, up to 3,000 |
+| `VERIFIER_URL` | the hosted page | The checker's address in proof files and letters |
+| `OTS_CALENDARS`, `OTS_EXPLORERS` | public defaults | Timestamp servers and block explorers |
 
-## Engineering
+## Development
 
 ```bash
-python -m pytest tests -q                              # hermetic: no network, keys, wallet or gas
-pip install -r requirements-dev.txt                    # + pytest, ruff, mypy (pure wheels)
-pip install -r requirements-evm.txt                    # + in-process EVM for contract tests (Linux/macOS/WSL; needs a C toolchain on Windows)
+pip install -r requirements-dev.txt -c constraints.txt
+python -m pytest tests -q
 ruff check src tests scripts && ruff format --check src tests scripts && mypy
-(cd web && npm ci && npm run build)
-python scripts/make_readme_assets.py                   # regenerate the SVGs (benchmark from the JSON)
-python scripts/capture_screenshots.py                  # regenerate screenshots + GIF from the live app
+npm --prefix web test
 ```
 
-As of 2026-11-03: **713 passed, 1 skipped** on Windows 11 / Python 3.13.13 from `requirements-dev.txt` + `constraints.txt` (the skip is the in-process-EVM contract module, which needs `requirements-evm.txt` and a C toolchain on Windows), including 4 real-browser tests of the verifier page; **732 passed, 8 skipped** on Ubuntu (WSL, Python 3.13) with the EVM module running (skips: Playwright, the git-ignored C2PA sample, `node`); `cd web && npm test` runs 13 verifier tests; ruff, ruff format and mypy are clean. CI fails if the contract tests skip. Coverage includes every match outcome and boundary, deterministic selection, fail-closed verification, SSRF/redirect/size/decode limits, consent gates and secret redaction, record and bundle tampering, RFC 8785 vectors with a JavaScript cross-check, RFC 6962 reference values, contract behaviour (duplicates, zero values, v1/v2/v3 detection, calldata and events, gas), SCRFD decode and alignment, geometric verification, C2PA (including a real signed sample and a tampered copy) and download concurrency.
+The tests need no network, key, camera or wallet. With `playwright` installed, the browser tests drive the built desk, checker and website in Chrome or Edge, and fail if a request leaves the machine. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
-`.github/workflows/ci.yml` runs lint, format, mypy, tests and contract compilation on Python 3.11–3.13 plus the frontend build, with no secrets and no `continue-on-error`. In previous CI runs, frontend build and Python 3.12/3.13 succeeded while Python 3.11 failed during pip install due to `numpy==2.5.4` requiring Python >= 3.12; `constraints.txt` was subsequently patched to `numpy==2.2.6` to restore full Python 3.11–3.13 matrix compatibility. `ruff format` is enforced for new or rewritten files; older modules are listed as exclusions in `pyproject.toml`.
-
-| Document | What is in it |
+| Path | What is there |
 |---|---|
-| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Attack matrix with the control, the test and the residual risk for each row |
-| [docs/PRIVACY.md](docs/PRIVACY.md) | Biometric handling, DPDP summary, deletion, no-identification rule |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Why OpenTimestamps over a testnet registry, why no AI detector, and the other major choices |
-| [BENCHMARKS.md](BENCHMARKS.md) | Every number quoted anywhere, with the command that reproduces it |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | State and next steps |
-| [docs/INTERVIEW_PACK.md](docs/INTERVIEW_PACK.md) | Pitch, whiteboard architecture, hard questions |
-| [docs/PIPELINE.md](docs/PIPELINE.md) | Design of each stage and the decisions behind it |
-| [docs/EVALUATION.md](docs/EVALUATION.md) | Benchmarks, stress tests, thresholds, and every caveat |
-| [docs/RECORD_FORMAT.md](docs/RECORD_FORMAT.md) | Record schema, algorithm labels, anchor modes, bundles, migration |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Registry v2/v3, manual deployment, migration from v1 |
-| [docs/BASE_SEPOLIA_RELEASE.md](docs/BASE_SEPOLIA_RELEASE.md) | Base Sepolia deployment guide, burner wallet, and verification checklist |
-| [docs/SHOWCASE_DEPLOYMENT.md](docs/SHOWCASE_DEPLOYMENT.md) | GitHub Pages showcase architecture and manual deployment guide |
-| [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) | Complete pre-flight and release verification checklist |
-| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | v2.0.0 capabilities, migration, and known boundaries |
-| [docs/articles/faceproof-engineering-story.md](docs/articles/faceproof-engineering-story.md) | Publication-quality deep dive technical article |
+| `src/cases/` | A case: famous people, the camera check, comparing, keeping a page, the built-in example |
+| `src/library/` | The evidence locker: storage, timestamps, letters, proof files |
+| `src/vision/`, `src/verification/` | Face models, copies of a photo, the line for many faces, safe downloads, Content Credentials |
+| `src/evidence/`, `src/trust/`, `src/anchors/` | Record sealing, signatures, OpenTimestamps |
+| `src/web/`, `web/src/` | The desk: FastAPI and React |
+| `web/src/verifier/` | The checker page |
+| `web/src/site/`, `web/site/` | The website: the same desk, playing back a recording |
+| `src/desktop/`, `scripts/build_app.py` | The Windows app |
+| `src/search/`, `src/platforms.py` | The search services, what each search asks them, and which site is which platform |
+| `src/pipeline.py` | The command line's search |
 
-## What is not done, and what is not claimed
+### Building the Windows app
 
-* **The OpenTimestamps round trip is only half proven on a live network.** On 2026-11-03 one record hash (a synthetic sample image; [docs/examples/live-ots-attestation.json](docs/examples/live-ots-attestation.json)) was accepted by all three public calendars, and `verify` correctly reports it `PENDING` (exit 3). The Bitcoin confirmation, `ots-upgrade` and the final `verified` result were **not yet observed**; run `ots-upgrade` on that file after a few hours. The Bitcoin-header check itself is tested only against a fabricated header.
-* **There is no AI-image detector**, on purpose. "Synthetic-media signals" are declarations read from metadata, labelled as such; their absence proves nothing.
-* **Both container images build and start** (verifier: CSP headers served; API: healthy, runs as a non-root user, `/api/attest` and `/verifier/` answer, a wrong `Host` header is refused). The smoke test found and fixed a missing OpenCV system library. **CI has never run on GitHub.**
-* **The verifier page checks exact bytes only** (no pHash, no face model, no EVM lookups) and trusts public block explorers for Bitcoin headers unless you verify the `.ots` with your own node.
-* **Signing keys are unencrypted at rest**; no rotation or revocation.
-* **The real-photo evaluation covers one kind of photo** (LFW portraits, 250 px) and no stacked edits.
+On Windows, after the steps under [From the source code](#from-the-source-code):
 
-* **Registry v3 is not deployed.** It is compiled and tested on an in-process EVM; a real deployment is a manual, deliberate step. A plaintext URL ever sent to an old v1 contract stays public.
-* **Face matching is measured on LFW only.** No IJB-C / CFP-FP / AgeDB, no demographic breakdown, one machine. Thresholds are indicative, not calibrated for any population.
-* **Geometric verification is validated on synthetic images.** Real photographs may produce false matches (repeated structure, text, logos).
-* **One search-provider path is verified end to end** (offline fixture); live SerpApi/TinEye calls need your keys and were not exercised here.
-* **The web app is a single-user local tool:** no accounts, no persistence beyond an hour, no hosting setup. The public website is a static showcase on GitHub Pages.
-* **Smart contract deployment is manual;** testnet funds are never spent automatically.
-* **There is no `LICENSE` file.** The contract carries an MIT SPDX tag, which does not license the rest. Choosing a licence is the owner's decision. Third-party: OpenCV (Apache-2.0); OpenCV Zoo YuNet (MIT) and SFace (Apache-2.0); InsightFace weights (**non-commercial research**); c2pa-python, web3.py and others under their own licences.
-* Use only images you have the right to process and obtain consent from the people shown. Do not use this to identify, track or profile anyone. A record is not legal proof of anything.
+```bash
+pip install -r requirements-build.txt pytest requests -c constraints.txt
+python scripts/build_app.py
+python -m pytest tests/test_windows_app.py
+```
 
-<details>
-<summary><b>Earlier screenshots in <code>assets/</code></b> (kept as history)</summary>
-<br/>
+This makes `dist/FaceProof` and the ZIP next to it. The test starts the built program, runs the example, keeps a page and reads its proof file.
 
-`assets/demo_confirmed_match.png` and `assets/demo_rejected_claim.png` come from an **earlier build** (older wording, contract v1 interface). The command visible in them includes `--dry-run`, so **those anchors used the simulated chain, not Base Sepolia**, and they show other people's photographs from public posts — consider whether to keep them in a public repository. `assets/terminal_card.svg` is a hand-authored illustration, not a captured session. None of these are evidence of current behaviour or of any on-chain transaction. The current screenshots above are generated by `scripts/capture_screenshots.py` from the live app.
-</details>
+## Licence
 
-<div align="center"><sub>FaceProof · local-first image provenance · a record shows what was measured and anchored, not that a claim is true</sub></div>
+[MIT](LICENSE). Third-party parts keep their own: OpenCV and SFace (Apache-2.0), YuNet (MIT), and the optional InsightFace weights (non-commercial research only).

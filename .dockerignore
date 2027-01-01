@@ -16,3 +16,8 @@ localchain.json
 web/node_modules
 web/dist
 web/dist-verifier
+web/dist-site
+_site
+build
+dist
+assets

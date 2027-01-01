@@ -5,38 +5,52 @@ Pipeline orchestration for ``register`` and ``verify``.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from . import ATTESTATION_SCHEMA
-from .blockchain.client import ChainError, EvmChainClient, build_chain_client, url_commitment
-from .config import SOCIAL_DOMAINS, ConfigError, Settings
+from .blockchain.client import ChainError, EvmChainClient, build_chain_client
+from .config import PACKAGED, ConfigError, Settings
 from .evidence.batch import BatchError, build_batch, check_record_proof, merkle_block
 from .evidence.bundle import EvidenceBundle, new_run_id, verify_bundle
 from .evidence.hashing import canonicalize, fmt_score, sha256_bytes, sha256_file
 from .evidence.record import (
     Status,
     attach_anchor,
-    build_payload,
     check_local_integrity,
     load_record,
     save_record,
     seal,
 )
+from .platforms import SOCIAL_DOMAINS
 from .privacy import ConsentError, require_consent
-from .publish import PublishError, publish_image
-from .search import SearchError, build_provider, is_social, rank_candidates
+from .search import (
+    ANYTHING,
+    Quest,
+    ReverseSearchProvider,
+    SearchError,
+    SearchResult,
+    build_provider,
+    is_social,
+    rank_candidates,
+)
+from .search.outgoing import clean_copy
 from .ui import Console
 from .verification.c2pa_check import inspect_content_credentials
 from .verification.candidate_matcher import (
     ConfirmationStatus,
-    claim_for,
     confirm_candidates,
-    limitations_for,
+    faces_compared,
     score_table,
     select_best,
 )
+from .verification.finding import SearchFacts, SourcePhoto, finding_payload
+from .verification.links import by_platform, what_matched, write_links
+from .verification.odds import lines_for
 from .vision.face_detector import (
     OpenCVFaceEngine,
     StubFaceEngine,
@@ -48,7 +62,6 @@ from .vision.preprocess import (
     image_info,
     load_image,
     phash,
-    phash_hex,
     side_by_side,
 )
 
@@ -59,6 +72,7 @@ __all__ = [
     "EXIT_INCONCLUSIVE",
     "build_engine",
     "resolve_cosine_threshold",
+    "search_with",
     "run_register",
     "run_verify",
     "run_anchor_batch",
@@ -78,18 +92,24 @@ _VERDICT_NAMES = {
 }
 
 
+def chosen_engine(name: str, settings: Settings) -> str:
+    """The engine a name stands for. ``auto`` takes ArcFace when its weights are installed, else SFace."""
+    key = (name or "opencv").lower()
+    if key != "auto":
+        return key
+    from .vision.onnx_engine import available_engines
+
+    ready = [] if PACKAGED else available_engines(settings.models_dir)  # the Windows app leaves onnxruntime out
+    return next((k for k in ("arcface-r50", "arcface-r100") if k in ready), "opencv")
+
+
 def build_engine(name: str, settings: Settings, *, allow_stub: bool = False):
     """Instantiate the face engine.
 
     The stub engine is gated behind an explicit flag: it is not a face detector,
     and silently falling back to it would produce a record that looks real.
     """
-    key = (name or "opencv").lower()
-    if key == "auto":
-        from .vision.onnx_engine import available_engines
-
-        ready = available_engines(settings.models_dir)
-        key = next((k for k in ("arcface-r50", "arcface-r100") if k in ready), "opencv")
+    key = chosen_engine(name, settings)
     if key in ("arcface-r50", "arcface-r100"):
         from .vision.onnx_engine import OnnxFaceEngine
 
@@ -116,6 +136,19 @@ def resolve_cosine_threshold(settings: Settings, engine) -> tuple[float, str]:
     return float(default), "engine_default"
 
 
+def search_with(
+    provider: ReverseSearchProvider,
+    image: np.ndarray,
+    *,
+    limit: int,
+    image_url: str = "",
+    quest: Quest = ANYTHING,
+) -> SearchResult:
+    """Run one search with a copy of the photograph that carries no metadata. Consent is the caller's business."""
+    with clean_copy(image) as copy:
+        return provider.search(copy, image_url=image_url, max_results=limit, quest=quest)
+
+
 # ---------------------------------------------------------------------------
 # register
 # ---------------------------------------------------------------------------
@@ -133,7 +166,6 @@ def run_register(
     stop_early: bool = False,
     allow_offline_stub: bool = False,
     consent_external_search: bool = False,
-    consent_public_upload: bool = False,
     require_face_match: bool = False,
     minimal_evidence: bool = False,
     anchor_mode: str = "single",
@@ -142,7 +174,17 @@ def run_register(
     sign: bool = False,
     anchor_backend: str = "chain",
     consent_timestamp_calendars: bool = False,
+    live_check: Callable[[Any, np.ndarray, float], str] | None = None,
+    famous: str = "",
+    links: str | Path | None = None,
 ) -> int:
+    """Search the web for one photograph, check every result here, and seal the best one.
+
+    What a real search looks for depends on whose photograph it is. Copies of the photograph are looked for in
+    any case. Other photographs of the same face are only looked for when ``live_check(engine, embedding,
+    threshold)`` returns "" (the person is at the camera; anything else is the reason they are not), or when the
+    face is that of the person called *famous* (:mod:`src.cases.famous`).
+    """
     ui = console or Console()
     path = Path(image_path)
     if anchor_backend not in ("chain", "ots", "none"):
@@ -156,10 +198,10 @@ def run_register(
     if sign:
         from .trust import load_private_key
 
-        if not settings.signing_key_file:
+        if settings.signing_key_path is None:
             ui.fail("--sign needs a key: set SIGNING_KEY_FILE or run 'keygen --out <path>' first")
             return EXIT_ERROR
-        signing_key = load_private_key(settings.signing_key_file)
+        signing_key = load_private_key(settings.signing_key_path)
     limit = max_candidates or settings.max_candidates
     settings.validate()
 
@@ -238,6 +280,7 @@ def run_register(
     # -- stage 3: reverse image search (third party unless offline) --------
     ui.step("Reverse image search")
     provider = build_provider(provider_name or settings.search_provider, settings)
+    quest = Quest()
 
     if provider.is_offline_stub:
         if not allow_offline_stub:
@@ -256,11 +299,9 @@ def run_register(
             disclosures = require_consent(
                 provider_name=provider.name,
                 is_offline_stub=False,
-                needs_public_url=provider.needs_public_url,
-                publish_provider=settings.publish_provider,
                 have_image_url=bool(image_url),
                 consent_external_search=consent_external_search,
-                consent_public_upload=consent_public_upload,
+                name=famous,
             )
         except ConsentError as exc:
             first, *rest = str(exc).splitlines()
@@ -271,25 +312,43 @@ def run_register(
         ui.warn("EXTERNAL PROCESSING - consent given for:")
         for item in disclosures:
             ui.info(f"{item.service}: {item.what_is_sent}")
+        refused = ""
+        if live_check:
+            refused = live_check(engine, primary.embedding, cosine_threshold)
+            quest = Quest()
+            if not refused:
+                ui.ok("the person in the photo is at the camera: looking for every photo with this face")
+        elif famous:
+            from .cases.famous import LookupFailed, NotFamous, recognise
 
-    query_url = image_url
-    if provider.needs_public_url and not query_url:
-        ui.info(f"{provider.name} requires a public image URL; uploading via {settings.publish_provider}")
-        try:
-            query_url = publish_image(path, settings.publish_provider, imgbb_api_key=settings.imgbb_api_key)
-        except PublishError as exc:
-            ui.fail(f"could not publish the query image: {exc}")
+            try:
+                known = recognise(engine, primary.embedding, famous, possible=cosine_threshold)
+            except (NotFamous, LookupFailed) as exc:
+                refused = str(exc)
+            else:
+                quest = Quest(name=known.person.name, platforms=True)
+                ui.ok(f"this is {known.person.name} ({known.person.article}), score {known.score:.2f}")
+        else:
+            quest = Quest(copies_only=True)
+            ui.info("looking for copies of this photo; no face on the web is compared")
+            ui.info("to find other photos of the same face: --live-check (it is you) or --famous NAME")
+            if require_face_match:
+                refused = "--require-face-match needs --live-check or --famous NAME"
+        if refused:
+            ui.fail(refused)
+            ui.info("the photo has not been sent")
             return EXIT_ERROR
-        ui.ok(f"query image published at {query_url}")
 
     ui.info(f"provider: {provider.name}  endpoint: {provider.describe()}")
     try:
-        result = provider.search(path, image_url=query_url, max_results=limit)
+        result = search_with(provider, image, limit=limit, image_url=image_url, quest=quest)
     except SearchError as exc:
         # A provider failure is NOT a negative result.
         ui.fail(f"the search could not be completed: {exc}")
         ui.info("this is a technical failure, not evidence that the image has no matches")
         return EXIT_ERROR
+    for problem in result.problems:
+        ui.warn(f"part of the search failed: {problem}")
 
     raw_bytes = json.dumps(result.raw_response, indent=2, sort_keys=True, ensure_ascii=False, default=str).encode(
         "utf-8"
@@ -324,11 +383,22 @@ def run_register(
         max_candidates=limit,
         stop_early=stop_early,
         allow_local_files=bool(provider.is_offline_stub),
+        compare_faces=not quest.copies_only,
         progress=ui.out,
     )
 
     ui.out()
     ui.out(score_table(confirmations))
+    pages = by_platform(confirmations)
+    if pages:
+        ui.step(f"Where it is: {sum(map(len, pages.values()))} page(s)")
+        for platform, found in pages.items():
+            ui.out(f"\n  {platform} ({len(found)})")
+            for c in found:
+                ui.out(f"    {c.candidate.page_url}   [{what_matched(c)}]")
+    if links:
+        write_links(Path(links), confirmations)
+        ui.ok(f"links written to {links}")
 
     candidate_json = [c.to_json() for c in confirmations]
     candidates_canonical = canonicalize(candidate_json)
@@ -365,11 +435,12 @@ def run_register(
             return EXIT_ERROR
 
         ui.fail("no candidate passed independent confirmation")
-        ui.info(
-            f"best face similarity was "
-            f"{fmt_score(max((c.face_similarity for c in confirmations), default=0.0))}, "
-            f"threshold is {fmt_score(cosine_threshold)}"
-        )
+        if not quest.copies_only:
+            ui.info(
+                f"best face similarity was "
+                f"{fmt_score(max((c.face_similarity for c in confirmations), default=0.0))}, "
+                f"threshold is {fmt_score(cosine_threshold)}"
+            )
         if require_face_match and any(c.status == ConfirmationStatus.IMAGE_DERIVATIVE for c in confirmations):
             ui.info("an image-derivative candidate exists but --require-face-match excludes it")
         if failed:
@@ -397,14 +468,23 @@ def run_register(
         ui.ok(f"FACE MATCH on {best.candidate.domain}")
     else:
         ui.ok(f"IMAGE-DERIVATIVE match on {best.candidate.domain}")
-        ui.warn("perceptual-hash similarity only: the face test did NOT confirm a match")
+        if quest.copies_only:
+            ui.info("this search compared pictures, not faces")
+        else:
+            ui.warn("perceptual-hash similarity only: the face test did NOT confirm a match")
         ui.info("this is registered as an image-similarity claim, not a face match")
     ui.field("matched post", best.candidate.page_url)
-    ui.field(
-        "face similarity",
-        f"{fmt_score(best.face_similarity)} (threshold {fmt_score(cosine_threshold)})"
-        f" - {'PASSED' if best.face_check_passed else 'not passed'}",
-    )
+    if not quest.copies_only:
+        ui.field(
+            "face similarity",
+            f"{fmt_score(best.face_similarity)} (threshold {fmt_score(cosine_threshold)})"
+            f" - {'PASSED' if best.face_check_passed else 'not passed'}",
+        )
+    if is_face and best.standing == "possible":
+        ui.warn(
+            f"{faces_compared(confirmations)} faces were compared, so a score this close can be a stranger by chance: "
+            "look at the two faces before relying on it"
+        )
     ui.field(
         "pHash distance",
         f"{best.phash_distance}/64 (max {settings.phash_max_distance})"
@@ -415,15 +495,18 @@ def run_register(
         bundle.write_image("matched_face.png", best.candidate_face.aligned if best.candidate_face else None)
         if best.candidate_image_bytes:
             bundle.write_bytes("matched_image.original", best.candidate_image_bytes)
+        # Faces when the claim is about a face; the whole pictures when it is about the picture.
+        pair = (primary.aligned, best.candidate_face.aligned if best.candidate_face else None)
+        if not is_face and best.candidate_image_bytes:
+            pair = (image, decode_image_safely(best.candidate_image_bytes))
         comparison = side_by_side(
-            primary.aligned,
-            best.candidate_face.aligned if best.candidate_face else None,
+            *pair,
             similarity=fmt_score(best.face_similarity),
             threshold=fmt_score(cosine_threshold),
             phash_distance=int(best.phash_distance or 0),
             matched_url=best.candidate.page_url,
-            accepted=is_face,
-            verdict=("FACE MATCH" if is_face else "IMAGE DERIVATIVE (pHash only; face test not passed)"),
+            tile=224 if is_face else 360,
+            candidate_caption=f"found on {best.candidate.domain}",
         )
         bundle.write_image("comparison.png", comparison)
     else:
@@ -431,94 +514,24 @@ def run_register(
 
     # -- stage 5: build and seal the record --------------------------------
     ui.step("Building the verification record")
-    candidate_image = None
-    if best.candidate_image_bytes:
-        try:
-            candidate_image = decode_image_safely(best.candidate_image_bytes)
-        except Exception:  # noqa: BLE001 - the digest is still recorded
-            candidate_image = None
-
-    claim = claim_for(best.status, best.derivative_basis or "phash")
-    if stub_engine:
-        claim = "TEST ONLY - stub engine, no real face analysis was performed: " + claim
-
-    payload = build_payload(
-        source_image={
-            "filename": path.name,
-            "sha256": image_sha256,
-            "bytes": int(path.stat().st_size),
-            "width": info["width"],
-            "height": info["height"],
-            "phash": f"{query_phash:016x}",
-            "content_credentials": credentials.to_json(),
-        },
-        face={
-            "engine": engine.name,
-            "models": engine.model_versions(),
-            "face_count": len(faces),
-            "encodable_face_count": len(embeddable),
-            "primary": primary.to_json(),
-            "primary_det_score": fmt_score(primary.det_score),
-            "embedding_dim": int(primary.embedding.size),
-            # A SHA-256 commitment to the embedding. It is NOT anonymisation:
-            # it reveals nothing useful on its own, but whoever holds the same
-            # embedding can confirm it, so treat it as personal data.
-            "embedding_commitment_sha256": embedding_fingerprint(primary.embedding),
-            "embedding_on_chain": False,
-            "model_license": str(getattr(engine, "model_license", "")),
-            "commercial_use": bool(getattr(engine, "commercial_use", False)),
-            "threshold_source": threshold_source,
-        },
-        search={
-            "provider": result.provider,
-            "endpoint": result.endpoint,
-            "searched_at": result.searched_at,
-            "query_image_url": result.query_image_url,
-            "raw_response_sha256": raw_sha256,
-            "candidates_returned": len(result.candidates),
-            "candidates_confirmed": len(confirmations),
-            "candidates_unmeasured": len(failed),
-            "candidates_sha256": candidates_sha256,
-            "offline_stub": bool(provider.is_offline_stub),
-        },
-        match={
-            "evidence_type": best.evidence_type,
-            "decision_rule": best.status,
-            "face_check_passed": bool(best.face_check_passed),
-            "image_derivative_check_passed": bool(best.derivative_check_passed),
-            "matched_url": best.candidate.page_url,
-            "matched_url_commitment": url_commitment(best.candidate.page_url),
-            "matched_domain": best.candidate.domain,
-            "matched_image_url": best.candidate.best_image_url(),
-            "matched_image_sha256": best.candidate_image_sha256,
-            "matched_image_phash": (phash_hex(candidate_image) if candidate_image is not None else ""),
-            "is_social_media": bool(best.social),
-            "face_similarity": fmt_score(best.face_similarity),
-            "face_cosine_threshold": fmt_score(cosine_threshold),
-            "phash_distance": int(best.phash_distance or 0),
-            "phash_max_distance": int(settings.phash_max_distance),
-            "faces_in_matched_image": int(best.faces_in_candidate),
-            "provider_position": int(best.candidate.position),
-            "require_face_match": bool(require_face_match),
-            "candidate_content_credentials": (
-                inspect_content_credentials(best.candidate_image_bytes).to_json()
-                if best.candidate_image_bytes
-                else None
-            ),
-            "claim": claim,
-            "limitations": limitations_for(best.status, best.derivative_basis or "phash"),
-            "derivative_basis": best.derivative_basis,
-            "geometric_inliers": int(best.geo_inliers),
-            "geometric_matches": int(best.geo_matches),
-            "geometric_mirrored": bool(best.geo_mirrored),
-        },
-        evidence_type=best.evidence_type,
-        test_mode={
-            "stub_engine": bool(stub_engine),
-            "offline_fixture_provider": bool(provider.is_offline_stub),
-        }
-        if (stub_engine or provider.is_offline_stub)
-        else None,
+    lines = lines_for(engine, faces_compared(confirmations), possible=cosine_threshold)
+    payload = finding_payload(
+        source=SourcePhoto(path.name, path.read_bytes(), image, faces, primary, image_sha256, query_phash, credentials),
+        engine=engine,
+        threshold_source=threshold_source,
+        search=SearchFacts(
+            result=result,
+            raw_sha256=raw_sha256,
+            candidates_sha256=candidates_sha256,
+            checked=len(confirmations),
+            unmeasured=len(failed),
+            offline=bool(provider.is_offline_stub),
+            compared_faces=not quest.copies_only,
+        ),
+        hit=best,
+        lines=lines,
+        phash_max_distance=settings.phash_max_distance,
+        require_face_match=require_face_match,
     )
 
     record = seal(payload)
@@ -631,6 +644,7 @@ def run_verify(
     trusted_keys: list[str] | None = None,
     require_image: bool = False,
     ots_header_fetcher: Any = None,
+    page_copy_path: str | Path | None = None,
 ) -> int:
     """Verify a record. Returns an exit code and fills *report* (if given).
 
@@ -645,6 +659,7 @@ def run_verify(
         "local_integrity": _check("skipped"),
         "signature": _check("skipped", "record is unsigned"),
         "image_binding": _check("skipped", "not requested (pass --image)"),
+        "page_copy": _check("skipped", "not requested (pass --page-copy)"),
         "evidence_bundle": _check("skipped", "not requested (pass --evidence-dir)"),
         "merkle_inclusion": _check("skipped", "not a batch-anchored record"),
         "chain_anchor": _check("skipped"),
@@ -653,8 +668,16 @@ def run_verify(
     report.update(
         {"checks": checks, "simulated": False, "test_only": False, "anchor_mode": "single", "bound_to_image": False}
     )
+    # Why the time check ended the way it did. "Not timestamped yet" and "the timestamp is wrong" share an
+    # exit code by design (neither is time evidence), but a reader must be able to tell them apart:
+    # not_checked | none | pending | confirmed | conflict | unavailable
+    report["anchor_state"] = "not_checked"
 
     def finish(status: Status, *, message: str = "") -> int:
+        if status is Status.OK:
+            report["anchor_state"] = "confirmed"
+        elif status is Status.ANCHOR_MISMATCH:
+            report["anchor_state"] = "conflict"
         report["verdict"] = _VERDICT_NAMES[status]
         report["exit_code"] = status.exit_code
         if message:
@@ -670,15 +693,19 @@ def run_verify(
     match = payload.get("match") or {}
     matched_url = match.get("matched_url", "")
     report["record_file"] = str(record_path)
-    report["evidence_type"] = payload.get("evidence_type") or "unspecified (historical record)"
+    is_attestation = record.get("schema") == ATTESTATION_SCHEMA
+    report["evidence_type"] = payload.get("evidence_type") or (
+        "none (the record describes one image)" if is_attestation else "unspecified (historical record)"
+    )
     report["test_only"] = bool(payload.get("test_mode"))
 
     ui.step("Record")
     ui.field("file", str(record_path))
     ui.field("schema", str(record.get("schema", "")))
     ui.field("evidence type", str(report["evidence_type"]))
-    ui.field("decision rule", str(match.get("decision_rule", "")))
-    ui.field("matched url", str(matched_url))
+    if not is_attestation:
+        ui.field("decision rule", str(match.get("decision_rule", "")))
+        ui.field("matched url", str(matched_url))
     ui.field("created at", str(payload.get("created_at", "")))
     if payload.get("test_mode"):
         ui.banner(
@@ -730,6 +757,20 @@ def run_verify(
         ui.warn("this record is not bound to any image you hold; it only proves the record is unchanged")
     report["bound_to_image"] = checks["image_binding"]["status"] == "pass"
 
+    # -- step 2 (second half): optional binding to the saved page -------------
+    if page_copy_path:
+        declared = str((payload.get("page_copy") or {}).get("file_sha256", "")).lower()
+        if not declared:
+            checks["page_copy"] = _check("error", "this record does not describe a saved page")
+            ui.fail("a page copy was given, but this record does not describe one")
+            return finish(Status.INCONCLUSIVE, message="the record has no page copy to compare with")
+        if declared != sha256_file(page_copy_path).lower():
+            checks["page_copy"] = _check("fail", "the saved page is not the one the record describes")
+            ui.fail("the saved page was changed, or belongs to another record")
+            return finish(Status.LOCAL_HASH_MISMATCH)
+        checks["page_copy"] = _check("pass", "the saved page matches page_copy.file_sha256")
+        ui.ok("the saved page is exactly the one the record describes")
+
     # -- step 2a: signature --------------------------------------------------
     from .trust import SigningError, check_signature
 
@@ -773,6 +814,7 @@ def run_verify(
         )
         ui.ok(f"{bundle_check.files_checked} file(s) match the manifest and the record")
 
+    report["anchor_state"] = "none" if not anchor else "unavailable"
     # -- step 3 (alternative): OpenTimestamps -------------------------------
     if anchor.get("mode") == "opentimestamps":
         return _verify_ots_anchor(ui, settings, check, anchor, checks, report, finish, ots_header_fetcher)
@@ -904,6 +946,9 @@ def _verify_ots_anchor(ui, settings, check, anchor, checks, report, finish, head
         "block_time": result.block_time,
         "detail": result.detail,
     }
+    report["anchor_state"] = {"bitcoin": "confirmed", "pending": "pending", "error": "unavailable"}.get(
+        result.state, "conflict"
+    )
     checks["url_commitment"] = _check("skipped", "not applicable to an OpenTimestamps anchor")
     if result.state == "bitcoin":
         checks["chain_anchor"] = _check("pass", result.detail)
@@ -930,6 +975,7 @@ def _verify_batch_anchor(ui, client, check, matched_url, anchor, checks, report,
     ui.step("Step 3b  -  Merkle inclusion, then the batch root on-chain")
     merkle = anchor.get("merkle")
     if not isinstance(merkle, dict):
+        report["anchor_state"] = "pending"
         checks["merkle_inclusion"] = _check("fail", "record is pending: no merkle proof yet")
         checks["chain_anchor"] = _check("fail", "batch not anchored yet")
         ui.fail("PENDING  -  this record was queued for a batch that has not been anchored")

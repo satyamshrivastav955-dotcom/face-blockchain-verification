@@ -1,0 +1,125 @@
+{
+  "person": "Grace Hopper",
+  "pages": 1126,
+  "outcomes": {
+    "same_face": 803,
+    "different_face": 226,
+    "no_face": 97
+  },
+  "standing": {
+    "strong": 751,
+    "possible": 52
+  },
+  "lines": {
+    "possible": 0.25,
+    "strong": 0.3487,
+    "faces": 1334,
+    "extrapolated": true
+  },
+  "matches": 803,
+  "copies_of_the_photo": 425,
+  "different_pictures": 135,
+  "platforms": {
+    "Other websites": 289,
+    "Facebook": 182,
+    "Instagram": 73,
+    "YouTube": 44,
+    "Reddit": 40,
+    "LinkedIn": 38,
+    "X": 36,
+    "Pinterest": 36,
+    "Wikipedia": 35,
+    "TikTok": 21,
+    "Picture agencies": 5,
+    "IMDb": 1,
+    "Threads": 1,
+    "Tumblr": 1,
+    "Flickr": 1
+  },
+  "named_in_title_or_address": {
+    "matches": 566,
+    "pictures_with_such_a_page": 128,
+    "matches_with_those_pictures": 796
+  },
+  "questions": [
+    {
+      "question": "google_lens exact_matches",
+      "pages": 398,
+      "with_the_face": 397,
+      "found_by_no_other": 372
+    },
+    {
+      "question": "google_lens visual_matches",
+      "pages": 60,
+      "with_the_face": 55,
+      "found_by_no_other": 16
+    },
+    {
+      "question": "google_lens visual_matches Grace Hopper",
+      "pages": 57,
+      "with_the_face": 57,
+      "found_by_no_other": 24
+    },
+    {
+      "question": "google_images \"Grace Hopper\"",
+      "pages": 85,
+      "with_the_face": 69,
+      "found_by_no_other": 41
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:instagram.com",
+      "pages": 80,
+      "with_the_face": 61,
+      "found_by_no_other": 54
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:facebook.com",
+      "pages": 89,
+      "with_the_face": 78,
+      "found_by_no_other": 66
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:x.com",
+      "pages": 79,
+      "with_the_face": 34,
+      "found_by_no_other": 34
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:youtube.com",
+      "pages": 83,
+      "with_the_face": 30,
+      "found_by_no_other": 29
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:tiktok.com",
+      "pages": 79,
+      "with_the_face": 21,
+      "found_by_no_other": 20
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:reddit.com",
+      "pages": 76,
+      "with_the_face": 25,
+      "found_by_no_other": 24
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:linkedin.com",
+      "pages": 42,
+      "with_the_face": 25,
+      "found_by_no_other": 24
+    },
+    {
+      "question": "google_images \"Grace Hopper\" site:pinterest.com",
+      "pages": 83,
+      "with_the_face": 35,
+      "found_by_no_other": 32
+    }
+  ],
+  "engine": {
+    "name": "onnx-arcface-r50",
+    "commercial_use": false,
+    "device": "graphics card"
+  },
+  "seconds": 210,
+  "searches_asked_now": 0
+}

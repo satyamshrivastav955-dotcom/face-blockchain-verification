@@ -42,6 +42,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from ..config import not_installed
 from .face_detector import Face, ModelMissingError
 
 __all__ = [
@@ -319,7 +320,9 @@ class OnnxFaceEngine:
         try:
             import onnxruntime as ort
         except ImportError as exc:  # pragma: no cover
-            raise ModelMissingError("onnxruntime is not installed (pip install onnxruntime)") from exc
+            raise ModelMissingError(
+                not_installed("onnxruntime, which runs the ArcFace models,", "pip install onnxruntime")
+            ) from exc
         # ORT >= 1.21 can locate CUDA/cuDNN DLLs shipped by other installed packages
         # (e.g. PyTorch); without this the CUDA provider silently falls back to CPU.
         preload = getattr(ort, "preload_dlls", None)

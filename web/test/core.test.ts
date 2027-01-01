@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { canonicalize, fromBase64, fromHex, verifyRecord, explorerFetcher } from "../src/verifier/core.ts";
+import { canonicalize, fromBase64, fromHex, payloadHash, sha256Hex, verifyRecord, explorerFetcher } from "../src/verifier/core.ts";
 
 const V = JSON.parse(readFileSync(new URL("./vectors.json", import.meta.url), "utf8"));
 const image = fromBase64(V.image_b64);
@@ -80,6 +80,23 @@ test("a different image is rejected", async () => {
   assert.equal(out.checks.image_binding.status, "fail");
 });
 
+test("a finding is bound to its saved page, and to no other", async () => {
+  const page = new TextEncoder().encode("the page as the server sent it");
+  const make = async (page_copy: object | undefined) => {
+    const payload = { ...clone(V.records.signed_unanchored.payload), page_copy };
+    if (!page_copy) delete payload.page_copy;
+    return { schema: V.records.signed_unanchored.schema, payload, integrity: { ...V.records.signed_unanchored.integrity, verification_hash: await payloadHash(payload) } };
+  };
+  const finding = await make({ file_sha256: await sha256Hex(page) });
+  assert.equal((await verifyRecord(finding, { pageCopy: page })).checks.page_copy.status, "pass");
+  assert.equal((await verifyRecord(finding)).checks.page_copy.status, "skipped");
+  const swapped = await verifyRecord(finding, { pageCopy: page.slice(1) });
+  assert.equal(swapped.verdict, "failed");
+  assert.equal(swapped.checks.page_copy.status, "fail");
+  assert.equal((await verifyRecord(await make(undefined), { pageCopy: page })).verdict, "inconclusive");
+  assert.equal("page_copy" in (await verifyRecord(await make(undefined))).checks, false);
+});
+
 test("pinning a different key fails; requiring an image without one is inconclusive", async () => {
   const pin = await verifyRecord(V.records.signed_attested, { image, trustedKeys: ["11".repeat(32)], fetchHeader });
   assert.equal(pin.verdict, "failed");
@@ -116,4 +133,20 @@ test("explorer fetcher requires agreement between explorers", async () => {
     return new Response(n++ === 0 ? V.header_hex : "00".repeat(80));
   }) as never;
   await assert.rejects(explorerFetcher(["https://a", "https://b"], split)(800000), /disagree/);
+});
+
+test("a silent block explorer is waited for once and doesn't block the answer", async () => {
+  const asked: string[] = [];
+  const doFetch = ((url: string) => {
+    asked.push(url);
+    if (url.startsWith("https://silent")) return new Promise(() => {});
+    return Promise.resolve(new Response(url.includes("/block-height/") ? "a".repeat(64) : V.header_hex));
+  }) as never;
+  const get = explorerFetcher(["https://silent", "https://ok"], doFetch, { limit: 5000, grace: 30 });
+  assert.equal((await get(800000)).length, 80);
+  assert.equal((await get(800001)).length, 80);
+  assert.equal(asked.filter((u) => u.startsWith("https://silent")).length, 1);
+  const none = explorerFetcher(["https://silent"], doFetch, { limit: 30, grace: 30 });
+  await assert.rejects(none(800000), /no block explorer answered/);
+  await assert.rejects(none(800001), /no block explorer answered/);
 });

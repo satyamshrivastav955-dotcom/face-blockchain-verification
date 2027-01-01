@@ -1,0 +1,80 @@
+{
+  "opencv, Grace Hopper": {
+    "poses_seen": 554,
+    "accepted_as_looking_ahead": 470,
+    "pairs": 260380,
+    "a_turn_by_the_points": {
+      "down": 778,
+      "left": 168,
+      "right": 17,
+      "up": 875
+    },
+    "to_the_side_and_not_flat": {
+      "left": 5,
+      "right": 9
+    },
+    "poses_with_both_sides": 1,
+    "examples": [
+      "right: -55/-30 to +65/+25",
+      "right: -55/-15 to +65/+25",
+      "right: -55/+5 to +65/+25",
+      "right: -50/-25 to +65/+25",
+      "right: -50/-20 to +65/+25"
+    ]
+  },
+  "opencv, Eileen Collins": {
+    "poses_seen": 496,
+    "accepted_as_looking_ahead": 420,
+    "pairs": 208320,
+    "a_turn_by_the_points": {
+      "down": 89,
+      "left": 2,
+      "right": 50,
+      "up": 135
+    },
+    "to_the_side_and_not_flat": {
+      "left": 0,
+      "right": 11
+    },
+    "poses_with_both_sides": 0,
+    "examples": [
+      "right: -60/+10 to +60/+20",
+      "right: -50/+5 to +55/+30",
+      "right: -50/+10 to +55/+30",
+      "right: -50/+20 to +55/+25",
+      "right: -50/+40 to +55/+30"
+    ]
+  },
+  "arcface-r50, Grace Hopper": {
+    "poses_seen": 569,
+    "accepted_as_looking_ahead": 269,
+    "pairs": 153061,
+    "a_turn_by_the_points": {
+      "down": 28,
+      "right": 2,
+      "up": 37
+    },
+    "to_the_side_and_not_flat": {
+      "left": 0,
+      "right": 0
+    },
+    "poses_with_both_sides": 0,
+    "examples": []
+  },
+  "arcface-r50, Eileen Collins": {
+    "poses_seen": 594,
+    "accepted_as_looking_ahead": 255,
+    "pairs": 151470,
+    "a_turn_by_the_points": {
+      "down": 67,
+      "right": 3,
+      "up": 346
+    },
+    "to_the_side_and_not_flat": {
+      "left": 0,
+      "right": 0
+    },
+    "poses_with_both_sides": 0,
+    "examples": []
+  }
+}

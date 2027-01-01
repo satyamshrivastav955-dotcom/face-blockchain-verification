@@ -90,6 +90,12 @@ def write_png(path: Path, img: np.ndarray) -> Path:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _isolated_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may read or write the developer's own library or signing key in ~/.faceproof."""
+    monkeypatch.setenv("FACEPROOF_DATA_DIR", str(tmp_path / "faceproof-data"))
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     """Settings rooted in a temp dir so no test writes into the repository."""

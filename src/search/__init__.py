@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .base import (
+    ANYTHING,
     Candidate,
+    Quest,
     ReverseSearchProvider,
     SearchError,
     SearchResult,
@@ -18,7 +20,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..config import Settings
 
 __all__ = [
+    "ANYTHING",
     "Candidate",
+    "Quest",
     "ReverseSearchProvider",
     "SearchError",
     "SearchResult",

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from src.config import Settings
 from src.evidence.bundle import EvidenceBundle, verify_bundle
 from src.evidence.hashing import sha256_bytes
 from src.evidence.record import (
@@ -67,13 +66,35 @@ def register_real(settings, image, **kwargs):
     ), pipeline
 
 
+def test_the_copy_that_is_sent_carries_no_metadata_and_no_name():
+    """A phone photograph says where it was taken. Nobody outside needs to know."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from src.search.outgoing import MAX_BYTES, MAX_SIDE, clean_copy
+    from src.vision.preprocess import decode_image_safely
+
+    exif = Image.Exif()
+    exif[0x010F] = "SECRETPHONE"
+    exif.get_ifd(0x8825)[1] = "N"  # a GPS block
+    out = io.BytesIO()
+    Image.fromarray(np.full((1800, 2400, 3), 90, np.uint8)).save(out, "JPEG", exif=exif)
+    assert b"SECRETPHONE" in out.getvalue()
+    with clean_copy(decode_image_safely(out.getvalue())) as copy:
+        data = copy.read_bytes()
+        assert b"SECRETPHONE" not in data and b"Exif" not in data and copy.name == "photo.jpg"
+        assert max(decode_image_safely(data).shape[:2]) == MAX_SIDE
+    assert not copy.exists()
+    noise = (
+        np.random.default_rng(0).integers(0, 255, (1500, 1500, 3)).astype(np.uint8)
+    )  # as hard to compress as it gets
+    with clean_copy(noise) as copy:
+        assert 100_000 < copy.stat().st_size <= MAX_BYTES
+
+
 class TestConsentGate:
-    def test_defaults_are_privacy_safe(self):
-        assert Settings().publish_provider == "none"
-        from src.config import load_settings
-
-        assert load_settings(Path(os.devnull)).publish_provider in ("none", os.environ.get("PUBLISH_PROVIDER", "none"))
-
     def test_external_search_needs_consent(self, real_provider_settings, query_image, no_network, capsys):
         code, _ = register_real(real_provider_settings, query_image, image_url="https://img.example.com/a.png")
         out = capsys.readouterr().out
@@ -81,26 +102,46 @@ class TestConsentGate:
         assert "explicit consent" in out and "--consent-external-search" in out
         assert "nothing has been sent" in out
 
-    def test_public_upload_needs_its_own_consent(self, real_provider_settings, query_image, no_network, capsys):
-        real_provider_settings.publish_provider = "catbox"
-        code, _ = register_real(real_provider_settings, query_image, consent_external_search=True)
-        out = capsys.readouterr().out
-        assert code == EXIT_ERROR
-        assert "--consent-public-upload" in out and "catbox.moe" in out
-
-    def test_consent_to_upload_but_provider_none_fails_actionably_without_uploading(
-        self, real_provider_settings, query_image, no_network, capsys
+    @pytest.mark.parametrize(
+        "ask, why",
+        [
+            ({"live_check": lambda *_: "the live check did not pass: This is not the face on file."}, "did not pass"),
+            ({"famous": "Nobody"}, "does not look like Nobody"),
+            ({"require_face_match": True}, "--live-check or --famous"),
+        ],
+    )
+    def test_consent_is_not_enough_to_look_for_a_face(
+        self, real_provider_settings, query_image, no_network, capsys, monkeypatch, ask, why
     ):
-        code, _ = register_real(
-            real_provider_settings,
-            query_image,
-            consent_external_search=True,
-            consent_public_upload=True,
-        )
+        from src.cases import famous
+
+        def nobody(*_args, **_kwargs):
+            raise famous.NotFamous("This does not look like Nobody")
+
+        monkeypatch.setattr(famous, "recognise", nobody)
+        code, _ = register_real(real_provider_settings, query_image, consent_external_search=True, **ask)
         out = capsys.readouterr().out
-        assert code == EXIT_ERROR
-        assert "PUBLISH_PROVIDER is 'none'" in out and "--image-url" in out
-        assert "published at" not in out
+        assert code == EXIT_ERROR and why in out and "has not been sent" in out
+
+    @pytest.mark.parametrize(
+        "ask, copies", [({}, True), ({"live_check": lambda *_: ""}, False), ({"famous": "G"}, False)]
+    )
+    def test_what_a_search_asks_for(self, real_provider_settings, query_image, monkeypatch, ask, copies):
+        from src.cases import famous
+        from src.search.serpapi_lens import SerpApiLensProvider
+
+        person = famous.FamousPerson("Q1", "Grace Hopper", "", "", 75, ())
+        monkeypatch.setattr(famous, "recognise", lambda *_a, **_k: famous.Famous(person, 0.7, 1))
+        asked = []
+
+        def search(self, _path, *, image_url="", max_results=25, quest):
+            asked.append(quest)
+            return SearchResult(self.name, "x", "2026-01-01T00:00:00Z", [], {})
+
+        monkeypatch.setattr(SerpApiLensProvider, "search", search)
+        register_real(real_provider_settings, query_image, consent_external_search=True, **ask)
+        (quest,) = asked
+        assert quest.copies_only is copies and quest.name == ("Grace Hopper" if "famous" in ask else "")
 
     def test_with_consent_the_search_runs_once_and_data_flow_is_disclosed(
         self, real_provider_settings, query_image, monkeypatch, capsys
@@ -109,7 +150,7 @@ class TestConsentGate:
 
         calls = []
 
-        def fake_search(self, image_path, *, image_url="", max_results=25):
+        def fake_search(self, image_path, *, image_url="", max_results=25, quest):
             calls.append(image_url)
             return SearchResult(
                 provider=self.name,
@@ -125,6 +166,7 @@ class TestConsentGate:
             query_image,
             image_url="https://img.example.com/a.png",
             consent_external_search=True,
+            live_check=lambda *_: "",
         )
         out = capsys.readouterr().out
         assert calls == ["https://img.example.com/a.png"]
@@ -146,6 +188,7 @@ class TestConsentGate:
             query_image,
             image_url="https://img.example.com/a.png",
             consent_external_search=True,
+            live_check=lambda *_: "",
         )
         out = capsys.readouterr().out
         assert code == EXIT_ERROR and "technical failure" in out
@@ -183,37 +226,30 @@ class TestConsentGate:
         )
         assert code == 1 and "--consent-external-search" in capsys.readouterr().out
 
-    def test_tineye_discloses_that_the_file_itself_is_sent(self):
-        items = disclosure_for("tineye", needs_public_url=False, publish_provider="none", have_image_url=False)
-        assert len(items) == 1 and "full query image file" in items[0].what_is_sent
+    def test_tineye_discloses_that_the_photo_itself_is_sent(self):
+        items = disclosure_for("tineye")
+        assert len(items) == 1 and "a copy of your photo" in items[0].what_is_sent
 
     def test_require_consent_returns_empty_for_offline(self):
         assert (
             require_consent(
                 provider_name="local_fixture",
                 is_offline_stub=True,
-                needs_public_url=False,
-                publish_provider="catbox",
-                have_image_url=False,
                 consent_external_search=False,
-                consent_public_upload=False,
             )
             == []
         )
 
-    def test_consent_error_lists_every_missing_flag(self):
+    def test_the_consent_error_says_what_and_to_whom(self):
         with pytest.raises(ConsentError) as excinfo:
             require_consent(
                 provider_name="serpapi_google_lens",
                 is_offline_stub=False,
-                needs_public_url=True,
-                publish_provider="uguu",
-                have_image_url=False,
                 consent_external_search=False,
-                consent_public_upload=False,
+                name="Grace Hopper",
             )
         text = str(excinfo.value)
-        assert "--consent-public-upload" in text and "--consent-external-search" in text
+        assert "--consent-external-search" in text and "serpapi.com" in text and "the name Grace Hopper" in text
 
 
 class TestSecretsAreNotPrinted:
@@ -221,15 +257,14 @@ class TestSecretsAreNotPrinted:
         env = tmp_path / ".env"
         env.write_text(
             "SERPAPI_KEY=SECRETSERP1234567890\nTINEYE_API_KEY=SECRETTINEYE98765\n"
-            "IMGBB_API_KEY=SECRETIMGBB555555\n"
             "PRIVATE_KEY=0x" + "ab" * 32 + "\nRPC_URL=https://rpc.example.com/v2/SECRETRPCKEY\n",
             encoding="utf-8",
         )
-        for var in ("SERPAPI_KEY", "TINEYE_API_KEY", "IMGBB_API_KEY", "PRIVATE_KEY", "RPC_URL"):
+        for var in ("SERPAPI_KEY", "TINEYE_API_KEY", "PRIVATE_KEY", "RPC_URL"):
             monkeypatch.delenv(var, raising=False)
         main(["doctor", "--offline", "--ascii", "--env", str(env)])
         out = capsys.readouterr().out
-        for secret in ("SECRETSERP", "SECRETTINEYE", "SECRETIMGBB", "SECRETRPCKEY", "ab" * 16):
+        for secret in ("SECRETSERP", "SECRETTINEYE", "SECRETRPCKEY", "ab" * 16):
             assert secret not in out
         assert "set (" in out and "chars)" in out
 

@@ -21,10 +21,9 @@ What works well: your own profile picture from a public social account; a clearl
 press photo; any consenting subject whose photo you have permission to upload.
 
 What to avoid: a photograph of someone who has not agreed to it. Nothing is uploaded or searched
-unless you pass an explicit consent flag (`--consent-external-search`, and `--consent-public-upload`
-for URL-only providers); the default `PUBLISH_PROVIDER=none` never uploads. See "Real search and
-explicit consent" in the main README. `--image-url` with a host you control avoids any upload, and
-TinEye receives the file directly instead of a public link.
+unless you pass `--consent-external-search`. Then a copy without metadata goes to the search service;
+`--image-url` with an address you control avoids the upload. See "What leaves your computer" in the
+main README.
 
 Practical notes: a single clearly-visible face works best, since only the highest-confidence
 detection is used; a face smaller than roughly 80×80 pixels tends to embed poorly; and heavy

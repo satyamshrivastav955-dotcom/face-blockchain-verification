@@ -20,16 +20,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from . import ATTESTATION_SCHEMA, __version__
 from .config import ConfigError, Settings
-from .evidence.hashing import sha256_file
+from .evidence.hashing import sha256_bytes
 from .evidence.record import save_record, seal, utc_now
 from .signals import extract_synthetic_signals
 from .ui import Console
 from .verification.c2pa_check import inspect_content_credentials
-from .vision.preprocess import image_info, load_image, phash
+from .vision.preprocess import decode_image_safely, image_info, load_image, phash
 
-__all__ = ["build_attestation_payload", "run_attest", "CLAIM", "LIMITATIONS"]
+__all__ = ["build_attestation_payload", "describe_image", "run_attest", "CLAIM", "LIMITATIONS"]
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -45,28 +47,17 @@ LIMITATIONS = [
     "Declared synthetic-media signals come from metadata; absence of a declaration proves nothing.",
     "A perceptual hash finds visually similar images; it is not proof of identical origin.",
 ]
+AUTHOR_LIMITATION = "The author name was typed by the signer; nothing verifies it."
 
 
-def build_attestation_payload(
-    image_path: str | Path,
-    *,
-    note: str = "",
-    created_at: str | None = None,
-    trust_anchors_pem: str | None = None,
-) -> dict[str, Any]:
-    """Assemble the hashed payload for *image_path*. Local only; reads the file, writes nothing."""
-    path = Path(image_path)
-    data = path.read_bytes()
-    image = load_image(path)
+def describe_image(data: bytes, image: np.ndarray, *, trust_anchors_pem: str | None = None) -> dict[str, Any]:
+    """What can be said about a file without interpreting its content. *image* is *data* decoded."""
     info = image_info(image)
     credentials = inspect_content_credentials(data, trust_anchors_pem=trust_anchors_pem)
     signals = extract_synthetic_signals(data, c2pa_ai_generated=credentials.ai_generated)
-    payload: dict[str, Any] = {
-        "schema": ATTESTATION_SCHEMA,
-        "created_at": created_at or utc_now(),
-        "tool": {"name": "faceproof", "version": __version__},
+    return {
         "source_image": {
-            "sha256": sha256_file(path),
+            "sha256": sha256_bytes(data),
             "bytes": len(data),
             "width": info["width"],
             "height": info["height"],
@@ -74,11 +65,37 @@ def build_attestation_payload(
             "content_credentials": credentials.to_json(),
         },
         "synthetic_media_signals": signals.to_json(),
+    }
+
+
+def build_attestation_payload(
+    source: str | Path | bytes,
+    *,
+    note: str = "",
+    author: str = "",
+    created_at: str | None = None,
+    trust_anchors_pem: str | None = None,
+) -> dict[str, Any]:
+    """Assemble the hashed payload for an image given as a path or as bytes. Local only; writes nothing."""
+    if isinstance(source, bytes):
+        data, image = source, decode_image_safely(source)
+    else:
+        image = load_image(source)
+        data = Path(source).read_bytes()
+    payload: dict[str, Any] = {
+        "schema": ATTESTATION_SCHEMA,
+        "created_at": created_at or utc_now(),
+        "tool": {"name": "faceproof", "version": __version__},
+        **describe_image(data, image, trust_anchors_pem=trust_anchors_pem),
         "claim": CLAIM,
         "limitations": LIMITATIONS,
     }
     if note:
         payload["note"] = note[:500]
+    if author:
+        # A statement by the signer. Nothing here checks it; the key is what a verifier can pin.
+        payload["author"] = author[:80]
+        payload["limitations"] = [*LIMITATIONS, AUTHOR_LIMITATION]
     return payload
 
 
@@ -109,10 +126,10 @@ def run_attest(
     if sign:
         from .trust import load_private_key
 
-        if not settings.signing_key_file:
+        if settings.signing_key_path is None:
             ui.fail("--sign needs a key: set SIGNING_KEY_FILE or run 'keygen --out <path>' first")
             return EXIT_ERROR
-        private_key = load_private_key(settings.signing_key_file)
+        private_key = load_private_key(settings.signing_key_path)
 
     ui.step("Reading and describing the file (local)")
     anchors = (

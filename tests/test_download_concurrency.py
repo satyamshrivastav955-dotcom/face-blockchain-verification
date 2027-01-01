@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import src.verification.candidate_matcher as cm
-from src.config import SOCIAL_DOMAINS
+from src.platforms import SOCIAL_DOMAINS
 from src.search import Candidate
 from src.verification.candidate_matcher import ConfirmationStatus as S
 from src.vision.face_detector import Face
@@ -135,4 +135,48 @@ def test_the_window_limits_how_far_ahead_downloads_start(slow_fetch):
     )
     assert len(results) == 1 and results[0].status == S.FACE_MATCH
     time.sleep(0.4)
-    assert len(slow_fetch["calls"]) <= 2 * 2 + 2  # window of workers*2, plus in-flight slack: not all 40
+    assert len(slow_fetch["calls"]) <= 2 * 3 + 2  # window of workers*3, plus in-flight slack: not all 40
+
+
+def test_enough_does_not_wait_for_a_page_that_hangs(monkeypatch):
+    hanging, stop = threading.Event(), threading.Event()
+
+    def fetch(url):
+        if url.endswith("/4.png"):
+            stop.set()  # the person has seen enough just when this page hangs
+            hanging.wait(20)
+        return b"x", make_blob(64)
+
+    monkeypatch.setattr(cm, "fetch_image", fetch)
+    started = time.perf_counter()
+    try:
+        results = run(cands(30), download_workers=1, enough=stop.is_set)
+        assert len(results) <= 3 and time.perf_counter() - started < 5
+    finally:
+        hanging.set()
+
+
+def test_a_site_that_hands_out_nothing_is_not_asked_a_hundred_times(monkeypatch):
+    """Its pictures are measured on the search engine's copy. Other sites, and ones that fail now and then, go on."""
+    asked = []
+    raw = cv2.imencode(".png", make_blob(64))[1].tobytes()
+
+    def fetch(url):
+        asked.append(url)
+        if "closed.example" in url or url.endswith("moody.example/3.png"):
+            raise DownloadError("HTTP 403")
+        return raw, make_blob(64)
+
+    monkeypatch.setattr(cm, "fetch_image", fetch)
+    pages = [
+        Candidate(
+            f"https://p.example/{host}/{i}", f"https://{host}/{i}.png", position=i, thumbnail=f"https://s.example/{i}"
+        )
+        for host in ("closed.example", "moody.example")
+        for i in range(1, 11)
+    ]
+    results = run(pages, download_workers=1)
+    assert sum(u.startswith("https://closed.example") for u in asked) == 3
+    assert sum(u.startswith("https://moody.example") for u in asked) == 10
+    assert [r.measured_url for r in results[:10]] == [f"https://s.example/{i}" for i in range(1, 11)]
+    assert not any(r.failed for r in results)

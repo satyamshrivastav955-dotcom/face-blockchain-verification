@@ -90,6 +90,11 @@ def _open(browser, site, vectors):
     return page, seen
 
 
+def _wait_for(page, verdict: str) -> str:
+    page.wait_for_selector(f'#result[data-verdict="{verdict}"]:not([hidden])')
+    return page.inner_text("#result")
+
+
 def test_verified_record_and_image_never_leave_the_page(browser, site, vectors, tmp_path):
     record = tmp_path / "record.json"
     record.write_text(json.dumps(vectors["records"]["signed_attested"]))
@@ -98,11 +103,10 @@ def test_verified_record_and_image_never_leave_the_page(browser, site, vectors, 
     image.write_bytes(image_bytes)
 
     page, seen = _open(browser, site, vectors)
-    page.set_input_files("#image-file", str(image))
-    page.set_input_files("#record-file", str(record))
-    page.wait_for_selector(".stamp")
-    assert page.inner_text(".stamp").strip().lower() == "verified"
-    assert "byte-for-byte" in page.inner_text("#result")
+    page.set_input_files("#files", [str(image), str(record)])
+    text = _wait_for(page, "verified")
+    assert "The record is genuine, and this is the exact file it describes." in text
+    assert "byte for byte" in text
 
     own = [r for r in seen if r["url"].startswith(site)]
     explorers = [r for r in seen if any(h in r["url"] for h in EXPLORER_HOSTS)]
@@ -112,7 +116,85 @@ def test_verified_record_and_image_never_leave_the_page(browser, site, vectors, 
         assert r["method"] in ("GET", "HEAD")
         assert not r["body"]
         assert image_bytes[:32] not in r["url"].encode()
+    page.click("#network summary")
     assert "blockstream.info" in page.inner_text("#netlog")
+    assert page.inner_text("#netcount") == f"{len(explorers)} requests"
+    page.close()
+
+
+def test_a_proof_zip_from_the_app_verifies_as_it_is(browser, site, tmp_path):
+    """The file a recipient actually gets: exported by the app, dropped in without unpacking."""
+    pytest.importorskip("opentimestamps")
+    from src.config import Settings
+    from src.library import LibraryService
+    from src.library.export import proof_bundle
+    from test_library import FakeBitcoin, jpeg, scene
+
+    bitcoin = FakeBitcoin()
+    bitcoin.mined = True
+    settings = Settings(root=tmp_path, ots_calendars="https://calendar.example")
+    library = LibraryService(settings, calendar_factory=bitcoin.calendar, header_fetcher=bitcoin.header)
+    library.create_key()
+    library.save_preferences({"signer_name": "Mara Lindqvist"})
+    added = library.add_image(
+        jpeg(scene(1)), filename="Hafen S\u00fcd.jpg", note="First light", sign=True, timestamp=True
+    )
+    row = library.refresh(added.record["id"])
+    signer = library.describe_signer(row["signer_key"])
+    proof = proof_bundle(row, library.record_of(row), signer, library.store.preview(row["id"]), library.original(row))
+    path = tmp_path / "proof.zip"
+    path.write_bytes(proof)
+
+    page, _ = _open(browser, site, {"header_hex": bitcoin.header(0).hex()})
+    page.set_input_files("#files", str(path))
+    text = _wait_for(page, "verified")
+    assert "The record is genuine, and this is the exact file it describes." in text
+    assert "Existed by 9 October 2025" in text
+    assert "Mara Lindqvist" in text and "First light" in text
+    page.click("#expect summary")
+    page.fill("#pin", signer["public_key"])
+    page.wait_for_selector("text=It is the key you expected.")
+    page.close()
+
+
+def test_the_proof_of_a_finding_verifies_and_a_swapped_page_does_not(browser, site, tmp_path):
+    """What a website's abuse desk receives, straight from the program's built-in example."""
+    pytest.importorskip("opentimestamps")
+    from src.cases import CaseService
+    from src.config import Settings
+    from src.library import LibraryService
+    from src.library.export import finding_bundle
+    from test_cases import PixelEngine, search
+    from test_library import FakeBitcoin
+
+    bitcoin = FakeBitcoin()
+    bitcoin.mined = True
+    settings = Settings(root=tmp_path, ots_calendars="https://calendar.example")
+    library = LibraryService(settings, calendar_factory=bitcoin.calendar, header_fetcher=bitcoin.header)
+    cases = CaseService(settings, library, engine_factory=PixelEngine)
+    case = cases.open_example()
+    found = next(e for e in search(cases, case).values() if e.matched)
+    cases.answer(case, found.key, "me")
+    kept = cases.keep(case, found.key, timestamp=True)[0].record_id
+    cases.shutdown()
+    row = library.refresh(kept)
+    files = {name: library.evidence(kept, name) for name in ("page.warc.gz", "comparison.jpg")}
+    record = library.record_of(row)
+
+    good, bad = tmp_path / "proof.zip", tmp_path / "swapped.zip"
+    good.write_bytes(finding_bundle(row, record, "<p>summary</p>", files))
+    bad.write_bytes(finding_bundle(row, record, "", {**files, "page.warc.gz": files["page.warc.gz"] + b"x"}))
+    page, _ = _open(browser, site, {"header_hex": bitcoin.header(0).hex()})
+    page.set_input_files("#files", str(good))
+    text = _wait_for(page, "verified")
+    assert "The record is genuine, and this is the saved page it describes." in text
+    assert "Made from the built-in example" in text and record["payload"]["match"]["matched_url"] in text
+    assert "There is no second, independent copy." in text
+    assert page.locator(".wax .half").count() == 0
+    page.set_input_files("#files", str(bad))
+    text = _wait_for(page, "failed")
+    assert "The saved page was changed, or belongs to another record." in text
+    assert page.locator(".wax .half").count() == 2, "the seal is drawn broken"
     page.close()
 
 
@@ -122,10 +204,10 @@ def test_tampered_record_shows_failed(browser, site, vectors, tmp_path):
     record = tmp_path / "forged.json"
     record.write_text(json.dumps(forged))
     page, _ = _open(browser, site, vectors)
-    page.set_input_files("#record-file", str(record))
-    page.wait_for_selector(".stamp")
-    assert page.inner_text(".stamp").strip().lower() == "failed"
-    assert "modified" in page.inner_text("#result")
+    page.set_input_files("#files", str(record))
+    text = _wait_for(page, "failed")
+    assert "changed after it was sealed" in text
+    assert "edited after signing" not in text, "claims from a broken record must not be repeated"
     page.close()
 
 
@@ -135,18 +217,15 @@ def test_wrong_image_and_pinned_key(browser, site, vectors, tmp_path):
     other = tmp_path / "other.png"
     other.write_bytes(base64.b64decode(vectors["image_b64"]) + b"x")
     page, _ = _open(browser, site, vectors)
-    page.set_input_files("#record-file", str(record))
-    page.wait_for_selector(".stamp")
-    assert page.inner_text(".stamp").strip().lower() == "verified"
-    page.set_input_files("#image-file", str(other))
-    page.wait_for_function("document.querySelector('.stamp').textContent.trim().toLowerCase() === 'failed'")
-    page.click("#clear")
-    page.set_input_files("#record-file", str(record))
-    page.click(".adv summary")
+    page.set_input_files("#files", str(record))
+    assert "no image was compared" in _wait_for(page, "verified")
+    page.set_input_files("#files", str(other))
+    assert "This is not the file the record describes." in _wait_for(page, "failed")
+    page.click("text=Remove >> nth=1")
+    _wait_for(page, "verified")
+    page.click("#expect summary")
     page.fill("#pin", "11" * 32)
-    page.dispatch_event("#pin", "change")
-    page.wait_for_function("document.querySelector('.stamp').textContent.trim().toLowerCase() === 'failed'")
-    assert "not in the trusted set" in page.inner_text("#result")
+    assert "not signed by the key you expected" in _wait_for(page, "failed")
     page.close()
 
 

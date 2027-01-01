@@ -2,8 +2,7 @@
 TinEye backend.
 
 Kept as the second provider for two reasons. It accepts a direct **multipart
-upload**, so it works when the image-publishing step fails or when you would
-rather not put the query image on a public host at all. And it indexes by image
+upload**, and it indexes by image
 derivation rather than semantic similarity, so it finds crops, re-encodes and
 recolours that Lens sometimes misses.
 
@@ -18,14 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from ..record import utc_now
-from .base import Candidate, ReverseSearchProvider, SearchError, SearchResult
+from .base import ANYTHING, Candidate, Quest, ReverseSearchProvider, SearchError, SearchResult
 
 ENDPOINT = "https://api.tineye.com/rest/search/"
 
 
 class TinEyeProvider(ReverseSearchProvider):
     name = "tineye"
-    needs_public_url = False
 
     def __init__(self, api_key: str, *, timeout: int = 90) -> None:
         if not api_key:
@@ -45,6 +43,7 @@ class TinEyeProvider(ReverseSearchProvider):
         *,
         image_url: str = "",
         max_results: int = 25,
+        quest: Quest = ANYTHING,
     ) -> SearchResult:
         import requests
 

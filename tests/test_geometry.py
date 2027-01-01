@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from src.config import SOCIAL_DOMAINS
+from src.platforms import SOCIAL_DOMAINS
 from src.search import Candidate
 from src.verification.candidate_matcher import (
     ConfirmationStatus as S,

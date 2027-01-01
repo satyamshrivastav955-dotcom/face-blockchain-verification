@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
+import webbrowser
 
 from ..config import load_settings
 from .app import create_app
@@ -14,16 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default: loopback only)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--env", default="", help="path to .env")
-    parser.add_argument(
-        "--demo",
-        action="store_true",
-        help="enable the stub engine and offline fixture provider (NOT real verification; labelled in the UI)",
-    )
-    parser.add_argument(
-        "--allow-chain-writes",
-        action="store_true",
-        help="allow the UI to register on the REAL chain (spends gas). Default: simulated chain only.",
-    )
+    parser.add_argument("--open", action="store_true", help="open the app in your browser once it is running")
     args = parser.parse_args(argv)
 
     try:
@@ -39,15 +32,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     allowed = {"127.0.0.1", "localhost", "::1"} | ({args.host} if args.host not in ("0.0.0.0", "::") else set())
-    app = create_app(
-        load_settings(args.env or None),
-        demo=args.demo,
-        allow_chain_writes=args.allow_chain_writes,
-        allowed_hosts=allowed,
-    )
-    print(
-        f"FaceProof (local) on http://{args.host}:{args.port}  demo={args.demo}  chain_writes={args.allow_chain_writes}"
-    )
+    app = create_app(load_settings(args.env or None), allowed_hosts=allowed)
+    url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.port}"
+    print(f"FaceProof is running at {url}  (evidence: {app.state.library.store.data_dir})")
+    print("Press Ctrl+C to stop.", flush=True)
+    if args.open:
+        # The page is requested a moment later, when the server below is accepting connections.
+        threading.Timer(1.0, webbrowser.open, [url]).start()
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 

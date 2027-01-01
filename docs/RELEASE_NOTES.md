@@ -1,5 +1,7 @@
 # FaceProof v2.0.0 Release Notes
 
+> History. For the current version see the [changelog](../CHANGELOG.md).
+
 **Release Date:** 30 October 2026  
 **Release Tag:** `v2.0.0` (Recommended)  
 **Schema Version:** `faceverify/v2`  

@@ -25,12 +25,31 @@ the hash and asks the chain.
 | Section | Contents |
 |---|---|
 | `schema`, `created_at` | schema id, UTC time to the second |
-| `evidence_type` | `face_match` or `image_derivative` (see README > Match types) |
-| `test_mode` | present only for stub-engine / offline-fixture records: `{stub_engine, offline_fixture_provider}` |
+| `evidence_type` | `face_match` or `image_derivative`: the same face, or the same picture. Never mixed |
+| `test_mode` | present only for records that are not evidence: `{stub_engine, offline_fixture_provider, built_in_example}` |
 | `source_image` | filename, SHA-256, size, width, height, pHash |
 | `face` | engine, model file names **and SHA-256 of the loaded weights**, face counts, `embedding_commitment_sha256`, `embedding_on_chain: false` |
-| `search` | provider, endpoint, search time, raw-response SHA-256, candidate-table SHA-256, counts (`candidates_unmeasured` = skipped for technical reasons), `offline_stub` |
-| `match` | evidence type, `decision_rule`, both check results (`face_check_passed`, `image_derivative_check_passed`), matched URL + `matched_url_commitment` (keccak256), image URL/SHA-256/pHash, scores and thresholds (strings), `claim`, `limitations` |
+| `search` | provider, endpoint, search time, raw-response SHA-256, candidate-table SHA-256, counts (`candidates_unmeasured` = skipped for technical reasons), `offline_stub`, and `faces_compared`: false when only the pictures were compared |
+| `match` | evidence type, `decision_rule`, both check results (`face_check_passed`, `image_derivative_check_passed`), matched URL + `matched_url_commitment` (keccak256), image URL/SHA-256/pHash, scores and thresholds (strings), `decision`, `claim`, `limitations` |
+| `page_copy` | app only. What was saved of the page: `state`, `final_url`, `http_status`, `title`, `captured_at`, `format` (WARC/1.1, gzip), `file_sha256` and `file_bytes` of `page.warc.gz`, `page_sha256`, whether the page names the image, and `independent_copy` (the Internet Archive's answer, or "not asked") |
+| `subject` | app only. What the user said and how it was checked: `{relation, says, said_at, live_check}`. `relation` is `me` (with `live_check_at`), `photo` (the same photograph, nothing about a person) or `famous` (with `wikidata`, the id of the person, and `face_score_against_wikidata`). A statement, kept apart from the measurement |
+
+`match.decision` says how the score was judged, so that it can be judged again later:
+
+| Field | Meaning |
+|---|---|
+| `policy` | `faceproof/many-faces/1` |
+| `faces_compared` | how many faces were measured in this case |
+| `possible_line`, `strong_line` | the engine's usual threshold, and the one for this many faces |
+| `standing` | `strong`, `possible` or `none` |
+| `case_risk` | the accepted chance that any stranger crosses the strong line |
+| `chance_of_a_stranger_this_close` | the estimate for this score and this many faces; never below what 1 in 1,000,000 per face gives |
+| `calibration`, `extrapolated` | the data behind the lines, and whether they lie beyond what was measured |
+
+The record commits to the saved page, the picture and the search results by their hashes. The files travel next to it: the
+proof ZIP holds `record.json`, `page.warc.gz`, `comparison.jpg`, a printable `finding.html`, a `.ots` file once there is
+one, and a `README.txt`. A checker must compare `page.warc.gz` with `page_copy.file_sha256`; `comparison.jpg` and
+`finding.html` are conveniences and prove nothing.
 
 Scores are fixed-precision **strings** (`"0.9457"`); floats are not allowed in a hashed payload.
 
@@ -38,6 +57,29 @@ Scores are fixed-precision **strings** (`"0.9457"`); floats are not allowed in a
 It is a **commitment**, not anonymisation: it does not reveal the vector, but anyone who holds the same
 embedding can confirm it. Treat the record as personal data. No raw embedding is saved in the record, the
 evidence bundle or on-chain.
+
+## Image records (`faceproof/attestation/v1`)
+
+What the app writes for a photo of your own, and `attest`. The envelope, hashing and algorithm label are the same; the payload describes
+one file and has no search, face or match section.
+
+| Section | Contents |
+|---|---|
+| `schema`, `created_at`, `tool` | schema id, UTC time to the second, name and version of the writer |
+| `source_image` | SHA-256 and size in bytes, width, height, pHash, `content_credentials` (the C2PA state that was read) |
+| `synthetic_media_signals` | generator labels declared in the file's metadata; `is_detector: false` |
+| `claim`, `limitations` | what the record says and does not say, in words |
+| `note` | optional, up to 500 characters, typed by the person sealing it |
+| `author` | optional, up to 80 characters. **A statement by the signer that nothing checks**; `limitations` then says so. The key, not the name, is what a verifier can require |
+
+There is no filename: the app keeps it next to the record and never seals it.
+
+A sealed record may also carry, outside the hashed payload:
+
+* `signature`: `{algorithm: "ed25519", public_key, key_id, signature, signed_hash}`, over
+  `faceproof-record-v1\0` + hash.
+* `anchor` with `mode: "opentimestamps"`: `{ots, calendars, digest, status, submitted_at}`. `ots` is the standard
+  detached proof in base64; an exported proof also contains it as a `.ots` file that other tools can read.
 
 ## Anchor modes
 

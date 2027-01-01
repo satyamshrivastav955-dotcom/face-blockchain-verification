@@ -10,19 +10,24 @@ visible instead of returning zero candidates on demo night.
 from __future__ import annotations
 
 import json
+from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 
-from src.config import SOCIAL_DOMAINS, Settings
+from src.config import Settings
+from src.platforms import OTHER, SOCIAL_DOMAINS, platform_name
 from src.search import (
     PROVIDERS,
     Candidate,
+    Quest,
     SearchError,
     build_provider,
     domain_of,
     is_social,
     rank_candidates,
 )
+from src.search.base import in_turn, page_key
 from src.search.serpapi_lens import SerpApiLensProvider
 from src.search.tineye import TinEyeProvider
 
@@ -135,7 +140,7 @@ class TestSerpApiParsing:
     }
 
     def test_reads_multiple_result_blocks(self):
-        candidates = SerpApiLensProvider._parse(self.RESPONSE, 25)
+        candidates = SerpApiLensProvider._parse(self.RESPONSE)
         assert [c.page_url for c in candidates] == [
             "https://x.com/realuser/status/1234567890",
             "https://stock.example.com/photo/99",
@@ -143,38 +148,166 @@ class TestSerpApiParsing:
 
     def test_exact_matches_come_first(self):
         """Priority order matters: exact matches are the strongest leads."""
-        candidates = SerpApiLensProvider._parse(self.RESPONSE, 25)
+        candidates = SerpApiLensProvider._parse(self.RESPONSE)
         assert candidates[0].domain == "x.com"
 
     def test_extracts_image_and_title(self):
-        first = SerpApiLensProvider._parse(self.RESPONSE, 25)[0]
+        first = SerpApiLensProvider._parse(self.RESPONSE)[0]
         assert first.image_url == "https://pbs.twimg.com/media/full1.jpg"
         assert first.title == "the genuine post"
         assert first.raw  # the provider's own item is kept for the evidence bundle
 
-    def test_respects_max_results(self):
-        assert len(SerpApiLensProvider._parse(self.RESPONSE, 1)) == 1
-
     def test_tolerates_alternative_key_names(self):
         data = {"image_results": [{"source_url": "https://x.com/a/status/1", "original": "https://c/i.jpg"}]}
-        candidates = SerpApiLensProvider._parse(data, 25)
+        candidates = SerpApiLensProvider._parse(data)
         assert candidates[0].page_url == "https://x.com/a/status/1"
         assert candidates[0].image_url == "https://c/i.jpg"
 
     def test_tolerates_junk(self):
-        assert SerpApiLensProvider._parse({}, 25) == []
-        assert SerpApiLensProvider._parse([], 25) == []
-        assert SerpApiLensProvider._parse({"visual_matches": "nope"}, 25) == []
-        assert SerpApiLensProvider._parse({"visual_matches": [None, 5, {}]}, 25) == []
+        assert SerpApiLensProvider._parse({}) == []
+        assert SerpApiLensProvider._parse([]) == []
+        assert SerpApiLensProvider._parse({"visual_matches": "nope"}) == []
+        assert SerpApiLensProvider._parse({"visual_matches": [None, 5, {}]}) == []
 
     def test_missing_key_is_explained(self):
         with pytest.raises(SearchError) as excinfo:
             SerpApiLensProvider("")
         assert "SERPAPI_KEY" in str(excinfo.value)
 
-    def test_needs_a_public_url(self):
-        assert SerpApiLensProvider("fake-key").needs_public_url is True
-        assert SerpApiLensProvider("fake-key").is_offline_stub is False
+
+class Google:
+    """SerpApi as documented: an upload address that answers with an id, and a search address."""
+
+    def __init__(self, monkeypatch, answers):
+        self.answers, self.uploads, self.asked = answers, [], []
+        monkeypatch.setattr("requests.post", self.post)
+        monkeypatch.setattr("requests.get", self.get)
+
+    def post(self, url, *, timeout, files, data):
+        assert url == "https://serpapi.com/image" and data == {"api_key": "KEY"}
+        self.uploads.append(files["image"])
+        return self.reply({"message": "Image uploaded successfully.", "image_id": "id-1"})
+
+    def get(self, url, *, timeout, params):
+        assert url == "https://serpapi.com/search.json" and params.pop("api_key") == "KEY"
+        self.asked.append(params)
+        return self.reply(self.answers(params))
+
+    @staticmethod
+    def reply(data):
+        status, body = data if isinstance(data, tuple) else (200, data)
+        return SimpleNamespace(status_code=status, json=lambda: body, text=json.dumps(body))
+
+
+def pages(label, n):
+    return [{"position": i + 1, "link": f"https://{label}.example/{i}", "thumbnail": "https://t/1"} for i in range(n)]
+
+
+class TestAskingGoogle:
+    @pytest.fixture
+    def photo(self, tmp_path):
+        path = tmp_path / "photo.jpg"
+        path.write_bytes(b"\xff\xd8 a picture")
+        return path
+
+    def test_the_photo_is_handed_over_once_and_never_published(self, monkeypatch, photo):
+        google = Google(monkeypatch, lambda q: {q["type"]: pages(q["type"].replace("_", "-"), 3)})
+        result = SerpApiLensProvider("KEY").search(photo, max_results=10, quest=Quest(copies_only=True))
+        assert google.uploads == [("photo.jpg", photo.read_bytes(), "image/jpeg")]
+        assert sorted(q["type"] for q in google.asked) == ["exact_matches", "visual_matches"]
+        assert all(q["image_id"] == "id-1" and "url" not in q for q in google.asked)
+        assert [c.domain for c in result.candidates] == ["exact-matches.example"] * 3 + ["visual-matches.example"] * 3
+        assert result.searches == 2 and "KEY" not in json.dumps(result.raw_response)
+
+    def test_an_address_of_your_own_needs_no_upload(self, monkeypatch, photo):
+        google = Google(monkeypatch, lambda q: {})
+        SerpApiLensProvider("KEY").search(photo, image_url="https://mine.example/a.jpg")
+        assert not google.uploads and {q["url"] for q in google.asked} == {"https://mine.example/a.jpg"}
+
+    def test_a_name_is_asked_for_on_every_big_platform(self, monkeypatch, photo):
+        def answer(q):
+            if q["engine"] == "google_lens":
+                return {q["type"]: pages("lens", 50)}
+            site = q["q"].partition(" site:")[2] or "google"
+            return {"images_results": pages(site, 50)}
+
+        google = Google(monkeypatch, answer)
+        provider, quest = SerpApiLensProvider("KEY"), Quest(name='Grace "Amazing" Hopper', platforms=True)
+        result = provider.search(photo, max_results=60, quest=quest)
+        images = [q["q"] for q in google.asked if q["engine"] == "google_images"]
+        assert '"Grace  Amazing  Hopper" site:instagram.com' in images and len(images) == 9
+        assert result.searches == len(google.asked) == len(provider.questions(quest)) == 12
+        found = Counter(c.domain for c in result.candidates)
+        assert len(result.candidates) == 60 and min(found.values()) >= 5  # every platform gets its share
+        assert {"instagram.com.example", "youtube.com.example", "reddit.com.example"} <= set(found)
+
+    def test_nothing_found_is_an_answer(self, monkeypatch, photo):
+        said = "Google hasn't returned any results for this query."
+        Google(monkeypatch, lambda q: {"error": said} if q["type"] == "exact_matches" else {q["type"]: pages("a", 1)})
+        result = SerpApiLensProvider("KEY").search(photo)
+        assert len(result.candidates) == 1 and not result.problems
+
+    def test_one_question_that_fails_does_not_lose_the_others(self, monkeypatch, photo):
+        Google(monkeypatch, lambda q: (429, {}) if q["type"] == "exact_matches" else {q["type"]: pages("a", 1)})
+        result = SerpApiLensProvider("KEY").search(photo)
+        assert len(result.candidates) == 1 and "quota" in result.problems[0]
+        assert "quota" in result.raw_response["searches"][0]["problem"]
+
+    @pytest.mark.parametrize("answer, why", [((401, {}), "rejected the key"), ((200, {"error": "Bad"}), "Bad")])
+    def test_when_everything_fails_the_reason_is_given(self, monkeypatch, photo, answer, why):
+        Google(monkeypatch, lambda q: answer)
+        with pytest.raises(SearchError, match=why):
+            SerpApiLensProvider("KEY").search(photo)
+
+    def test_a_broken_connection_never_shows_the_key(self, monkeypatch, photo):
+        def broken(*_a, **_k):
+            raise OSError("https://serpapi.com/search.json?api_key=KEY")
+
+        monkeypatch.setattr("requests.post", broken)
+        with pytest.raises(SearchError) as failed:
+            SerpApiLensProvider("KEY").search(photo)
+        assert "KEY" not in str(failed.value)
+
+
+class TestPages:
+    @pytest.mark.parametrize(
+        "a, b",
+        [
+            ("https://www.youtube.com/watch?v=1", "http://m.youtube.com/watch?v=1&si=abc#t=3"),
+            ("https://www.instagram.com/p/X/?igsh=1&utm_source=q", "https://instagram.com/p/X"),
+        ],
+    )
+    def test_one_page_with_two_addresses(self, a, b):
+        assert page_key(a) == page_key(b)
+
+    @pytest.mark.parametrize(
+        "a, b", [("https://a.com/?id=1", "https://a.com/?id=2"), ("https://a.com/?size=1", "https://a.com/")]
+    )
+    def test_two_pages(self, a, b):
+        assert page_key(a) != page_key(b)
+
+    def test_taken_in_turn_and_only_once(self):
+        a, b, c = ([Candidate(f"https://{x}.com/{i}") for i in range(n)] for x, n in (("a", 3), ("b", 1), ("a", 2)))
+        assert [x.page_url[8:] for x in in_turn([a, b, c], 9)] == ["a.com/0", "b.com/0", "a.com/1", "a.com/2"]
+        assert len(in_turn([a, b, c], 2)) == 2
+
+
+class TestPlatforms:
+    @pytest.mark.parametrize(
+        "address, name",
+        [
+            ("https://www.instagram.com/p/1", "Instagram"),
+            ("https://de.pinterest.com/pin/1", "Pinterest"),
+            ("https://www.pinterest.de/pin/1", "Pinterest"),
+            ("https://youtu.be/1", "YouTube"),
+            ("https://en.wikipedia.org/wiki/X", "Wikipedia"),
+            ("https://notx.com/", OTHER),
+            ("https://pinterest.evil.com/", OTHER),
+            ("nonsense", OTHER),
+        ],
+    )
+    def test_names(self, address, name):
+        assert platform_name(address) == name
 
 
 class TestTinEyeParsing:
@@ -212,10 +345,9 @@ class TestTinEyeParsing:
         assert TinEyeProvider._parse({"results": None}, 25) == []
         assert TinEyeProvider._parse({"results": {"matches": [None]}}, 25) == []
 
-    def test_no_public_url_required(self):
+    def test_it_is_a_real_search_and_one_question(self):
         provider = TinEyeProvider("fake-key")
-        assert provider.needs_public_url is False
-        assert provider.is_offline_stub is False
+        assert provider.is_offline_stub is False and len(provider.questions(Quest(name="x", platforms=True))) == 1
 
 
 class TestRegistry:
@@ -305,9 +437,7 @@ class TestLocalFixtureProvider:
         assert "FIXTURE_PATH" in str(excinfo.value)
 
     def test_missing_fixture_file_is_explained(self, tmp_path):
-        provider = build_provider(
-            "local_fixture", _settings_with_fixture(tmp_path / "absent.json")
-        )
+        provider = build_provider("local_fixture", _settings_with_fixture(tmp_path / "absent.json"))
         with pytest.raises(SearchError):
             provider.search(tmp_path / "unused.png")
 

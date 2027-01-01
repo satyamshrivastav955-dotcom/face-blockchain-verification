@@ -11,6 +11,8 @@ cover_image_description: "An architectural schema showing an image split into lo
 
 # Beyond Reverse Image Search: Building FaceProof, an Evidence-First Image Provenance System
 
+> Written for version 2.0. Version 3.0 changed the product, the interface and how a match is decided: see [How a case works](../PIPELINE.md) and [Decisions](../DECISIONS.md) (D10 to D22).
+
 When an investigator, journalist, or engineer runs a reverse-image search on the modern web, the engine typically returns candidate links: thumbnails, page titles, and web addresses where visually related assets allegedly appear.
 
 Under current practice, preserving that search outcome as "proof" relies on screenshots, bookmarking URLs, or saving local files. In an adversarial or fast-changing online environment, none of those techniques constitute reliable evidence:
@@ -273,10 +275,10 @@ Merkle batches reduce gas costs per record by approximately **1,000×**, allowin
 To maintain uncompromising technical credibility, we explicitly disclose the project's current boundaries:
 
 * **Smart Contract Deployment Status:** The `VerificationRegistry` v3 contract has been compiled and verified on an in-process EVM. **It has not been deployed to the public Base Sepolia testnet.** Deployment remains a deliberate, manual operation.
-* **Hosting Architecture:** FaceProof's web interface is local-first (`127.0.0.1:8765`). It contains **no authentication layer** and must never be exposed to public networks. The public showcase website on GitHub Pages is a static overview and architecture explorer; it does not host a live multi-user verification server.
+* **Hosting Architecture:** FaceProof's web interface is local-first (`127.0.0.1:8765`). It contains **no authentication layer** and must never be exposed to public networks. The public showcase website on GitHub Pages is a static page that also hosts the in-browser verifier; it does not host a live multi-user server.
 * **Evaluation Scope:** Face recognition benchmarks were conducted exclusively on LFW. Performance on IJB-C, CFP-FP, AgeDB, and demographic subsets was not measured. **No fairness or demographic parity claim is made.**
 * **Model Licensing:** The permissive OpenCV Zoo models (YuNet/SFace) are Apache-2.0 / MIT. The high-accuracy ArcFace and SCRFD weights are strictly restricted to **non-commercial research use**.
-* **Repository Licensing:** While the smart contract carries an MIT SPDX header, the root repository currently lacks an overarching LICENSE file. Third-party components operate under their respective licenses.
+* **Repository Licensing:** The repository is MIT licensed. Third-party components, including the non-commercial InsightFace weights, keep their own licenses.
 
 ---
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import struct
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -26,22 +27,21 @@ __all__ = [
     "phash_hex",
     "hamming",
     "fetch_image",
+    "guarded_hops",
     "side_by_side",
 ]
 
 # Guard rails for fetching third-party images we did not choose.
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 DOWNLOAD_TIMEOUT = 20  # per request; a total deadline is enforced separately
-TOTAL_DEADLINE_SECONDS = 45
+PICTURE_TIMEOUT = 8  # a picture's server may be silent this long; some platforms never answer a program at all
+TOTAL_DEADLINE_SECONDS = 20
 MAX_REDIRECTS = 3
 # Decoded-image bounds: a small compressed file can expand to gigabytes.
 MAX_IMAGE_DIMENSION = 16384
 MAX_IMAGE_PIXELS = 50_000_000
-MAX_CONCURRENT_FETCHES = 6
-USER_AGENT = (
-    "face-blockchain-verification/1.0 (academic image-provenance research; "
-    "contact via repository)"
-)
+MAX_CONCURRENT_FETCHES = 12
+USER_AGENT = "Mozilla/5.0 (compatible; FaceProof/3.0; face search on the user's own computer)"
 
 _FETCH_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
 
@@ -216,21 +216,60 @@ def hamming(a: int, b: int) -> int:
     return int(a ^ b).bit_count()
 
 
+def guarded_hops(
+    url: str,
+    session: Any,
+    *,
+    headers: dict[str, str],
+    deadline: float,
+    timeout: float = DOWNLOAD_TIMEOUT,
+    max_redirects: int = MAX_REDIRECTS,
+) -> Iterator[tuple[str, Any]]:
+    """GET *url* and follow redirects by hand, yielding ``(url, open response)`` for every hop.
+
+    Third-party URLs are hostile input. Every hop (the first URL and each redirect target) is validated by
+    :mod:`src.vision.netguard`, at most *max_redirects* are followed, and nothing starts after *deadline*
+    (``time.monotonic``). The last pair is the first response that is not a redirect.
+    """
+    from .netguard import UnsafeURLError, resolve_public_addresses, validate_url
+
+    seen: set[str] = set()
+    current = url
+    for _hop in range(max_redirects + 1):
+        try:
+            parsed = validate_url(current)
+            resolve_public_addresses(parsed.host, parsed.port)
+        except UnsafeURLError as exc:
+            raise UnsafeDownloadError(f"refused URL: {exc}") from exc
+        if current in seen:
+            raise DownloadError("redirect loop")
+        seen.add(current)
+        if time.monotonic() > deadline:
+            raise DownloadError("download deadline exceeded")
+        try:
+            resp = session.get(current, timeout=timeout, stream=True, allow_redirects=False, headers=headers)
+        except Exception as exc:  # noqa: BLE001
+            raise DownloadError(f"request to {parsed.host} failed ({type(exc).__name__})") from exc
+        with resp:
+            yield current, resp
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                return
+            location = resp.headers.get("Location") or ""
+            if not location:
+                raise DownloadError(f"HTTP {resp.status_code} without Location")
+            current = urljoin(current, location)
+    raise DownloadError(f"more than {max_redirects} redirects")
+
+
 def fetch_image(url: str, session: Any = None) -> tuple[bytes, np.ndarray]:
     """Download an image, defensively, and decode it.
 
     Returns ``(raw_bytes, bgr_array)``. The raw bytes are returned too so the
-    exact artefact can be hashed and archived as evidence.
-
-    Third-party URLs are hostile input. Every hop (the first URL and each
-    redirect target) is validated by :mod:`src.vision.netguard`; redirects are
-    followed manually, at most :data:`MAX_REDIRECTS` times; size, time and
-    content type are bounded; the decoded image is bounded too. When no
+    exact artefact can be hashed and archived as evidence. Size, time and
+    content are bounded; see :func:`guarded_hops` for where it will go. When no
     *session* is given, a connection-pinned session is used so the connect goes
     to the address that was validated.
     """
-    from .netguard import UnsafeURLError, resolve_public_addresses, validate_url
-
     owns_session = session is None
     if owns_session:
         from .netguard import make_guarded_session
@@ -238,50 +277,18 @@ def fetch_image(url: str, session: Any = None) -> tuple[bytes, np.ndarray]:
         session = make_guarded_session()
 
     deadline = time.monotonic() + TOTAL_DEADLINE_SECONDS
-    seen: set[str] = set()
-    current = url
     raw = b""
     try:
         with _FETCH_SLOTS:
-            for _hop in range(MAX_REDIRECTS + 1):
-                try:
-                    parsed = validate_url(current)
-                    resolve_public_addresses(parsed.host, parsed.port)
-                except UnsafeURLError as exc:
-                    raise UnsafeDownloadError(f"refused URL: {exc}") from exc
-                if current in seen:
-                    raise DownloadError("redirect loop")
-                seen.add(current)
-                if time.monotonic() > deadline:
-                    raise DownloadError("download deadline exceeded")
-
-                try:
-                    resp = session.get(
-                        current,
-                        timeout=DOWNLOAD_TIMEOUT,
-                        stream=True,
-                        allow_redirects=False,
-                        headers={"User-Agent": USER_AGENT},
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    raise DownloadError(
-                        f"request to {parsed.host} failed ({type(exc).__name__})"
-                    ) from exc
-
-                with resp:
-                    status = resp.status_code
-                    if status in (301, 302, 303, 307, 308):
-                        location = resp.headers.get("Location") or ""
-                        if not location:
-                            raise DownloadError(f"HTTP {status} without Location")
-                        current = urljoin(current, location)
-                        continue
-                    if status != 200:
-                        raise DownloadError(f"HTTP {status}")
-                    raw = _read_body(resp, deadline)
-                break
-            else:
-                raise DownloadError(f"more than {MAX_REDIRECTS} redirects")
+            hops = guarded_hops(
+                url, session, headers={"User-Agent": USER_AGENT}, deadline=deadline, timeout=PICTURE_TIMEOUT
+            )
+            for _url, resp in hops:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    continue
+                if resp.status_code != 200:
+                    raise DownloadError(f"HTTP {resp.status_code}")
+                raw = _read_body(resp, deadline)
     finally:
         if owns_session:
             session.close()
@@ -334,15 +341,6 @@ def _text_width(text: str, scale: float = _SCALE) -> int:
 
 
 def _label(canvas: np.ndarray, text: str, org: tuple[int, int], colour: tuple[int, int, int]) -> None:
-    """Draw text with a dark drop shadow so it stays legible on any background.
-
-    The shadow is drawn at the *same* thickness as the text, one pixel down and
-    across, rather than as a thicker outline underneath. OpenCV's Hershey glyph
-    advance grows with thickness (the same string measures 293px at thickness 1
-    and 311px at thickness 3), so an outline pass drifts progressively out of
-    register and leaves its tail sticking out past the end of the label.
-    """
-    cv2.putText(canvas, text, (org[0] + 1, org[1] + 1), _FONT, _SCALE, (0, 0, 0), 1, cv2.LINE_AA)
     cv2.putText(canvas, text, org, _FONT, _SCALE, colour, 1, cv2.LINE_AA)
 
 
@@ -357,66 +355,50 @@ def _elide(text: str, max_px: int) -> str:
     return ""
 
 
+_PAPER, _WELL, _INK, _FAINT = (255, 255, 255), (238, 240, 240), (28, 27, 26), (92, 88, 85)
+
+
 def side_by_side(
-    query_face: np.ndarray | None,
-    candidate_face: np.ndarray | None,
+    query: np.ndarray | None,
+    candidate: np.ndarray | None,
     *,
     similarity: str,
     threshold: str,
     phash_distance: int,
     matched_url: str,
-    accepted: bool,
     tile: int = 224,
-    verdict: str | None = None,
-    candidate_caption: str = "candidate face (from the post)",
+    candidate_caption: str = "found online",
 ) -> np.ndarray:
-    """Render the query face beside the matched face, annotated with scores.
+    """The query beside what was found (faces, or whole pictures), with the measured values underneath.
 
-    This is the single frame that makes the match legible to a human watching
-    the recording, instead of asking them to trust a number in a JSON file.
+    It lets a person judge the pair themselves instead of trusting a number, so nothing here is
+    coloured or worded as a verdict.
     """
-    def _fit(img: np.ndarray | None) -> np.ndarray:
+
+    def fit(img: np.ndarray | None) -> np.ndarray:
+        """Scale into a square without stretching or cropping."""
+        out = np.full((tile, tile, 3), _WELL, dtype=np.uint8)
         if img is None or img.size == 0:
-            return np.full((tile, tile, 3), 40, dtype=np.uint8)
-        return cv2.resize(img, (tile, tile), interpolation=cv2.INTER_AREA)
+            return out
+        h, w = img.shape[:2]
+        scale = tile / max(h, w)
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        small = cv2.resize(img, size, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+        y, x = (tile - size[1]) // 2, (tile - size[0]) // 2
+        out[y : y + size[1], x : x + size[0]] = small
+        return out
 
-    left, right = _fit(query_face), _fit(candidate_face)
-    gap, header, footer = 16, 34, 98
+    gap, header, footer = 16, 34, 74
     width = tile * 2 + gap * 3
-    height = header + tile + footer
-
-    canvas = np.full((height, width, 3), 24, dtype=np.uint8)
-    canvas[header : header + tile, gap : gap + tile] = left
-    canvas[header : header + tile, gap * 2 + tile : gap * 2 + tile * 2] = right
-
-    accent = (110, 220, 130) if accepted else (110, 110, 240)
-    if verdict is None:
-        verdict = "CONFIRMED MATCH" if accepted else "REJECTED (below threshold)"
-
-    _label(canvas, "query face", (gap, 22), (200, 200, 200))
-    _label(
-        canvas,
-        _elide(candidate_caption, tile),
-        (gap * 2 + tile, 22),
-        (200, 200, 200),
-    )
-
-    # Each line gets its own row, left-aligned. The matched URL in particular
-    # used to share a row and ran off the right edge of the canvas - which
-    # truncated the one field a human reader most needs to see.
+    canvas = np.full((header + tile + footer, width, 3), _PAPER, dtype=np.uint8)
+    second = gap * 2 + tile
+    canvas[header : header + tile, gap : gap + tile] = fit(query)
+    canvas[header : header + tile, second : second + tile] = fit(candidate)
+    _label(canvas, "your image", (gap, 22), _INK)
+    _label(canvas, _elide(candidate_caption, tile), (second, 22), _INK)
+    # Each line gets its own row: the matched URL is the field a reader most needs to see whole.
     y = header + tile + 22
-    inner = width - gap * 2
-    _label(canvas, f"cosine similarity {similarity}  (threshold {threshold})", (gap, y), accent)
-    _label(canvas, f"pHash Hamming distance {phash_distance}/64", (gap, y + 20), (200, 200, 200))
-    _label(canvas, verdict, (gap, y + 40), accent)
-    _label(canvas, _elide(matched_url, inner), (gap, y + 62), (190, 190, 190))
-
-    cv2.rectangle(canvas, (gap - 2, header - 2), (gap + tile + 1, header + tile + 1), (90, 90, 90), 1)
-    cv2.rectangle(
-        canvas,
-        (gap * 2 + tile - 2, header - 2),
-        (gap * 2 + tile * 2 + 1, header + tile + 1),
-        accent,
-        2,
-    )
+    _label(canvas, f"face similarity {similarity} ({threshold} or more counts as similar)", (gap, y), _INK)
+    _label(canvas, f"picture distance {phash_distance} of 64", (gap, y + 20), _INK)
+    _label(canvas, _elide(matched_url, width - gap * 2), (gap, y + 40), _FAINT)
     return canvas

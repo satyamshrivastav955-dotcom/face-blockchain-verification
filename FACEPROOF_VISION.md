@@ -1,3 +1,5 @@
+> The original proposal, kept as history. It describes an app that was never built this way: for the current one see the [README](README.md), and for the reasons [docs/DECISIONS.md](docs/DECISIONS.md) (D10 to D19).
+
 ## 🖥️ FaceProof — Web Application Vision
 **FaceProof** is a web interface (first local slice implemented; see Development Status) for the Face Blockchain Verification project, designed to transform an existing Python-based image provenance verification pipeline into an interactive, evidence-driven application.
 

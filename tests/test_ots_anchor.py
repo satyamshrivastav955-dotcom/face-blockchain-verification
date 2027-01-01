@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -133,3 +135,45 @@ def test_garbage_proof_is_a_fail_not_a_crash():
     bad = {"mode": "opentimestamps", "ots": "AAAA"}
     assert ots.check_ots_anchor(bad, RECORD_HASH).state == "fail"
     assert ots.check_ots_anchor({"mode": "opentimestamps", "ots": "***"}, RECORD_HASH).state == "fail"
+
+
+class FakeExplorers:
+    """Stands in for requests.Session: ``headers`` maps an explorer to its header, or None for one that never answers."""
+
+    def __init__(self, headers: dict[str, bytes | None]):
+        self.headers, self.asked, self.release = headers, [], threading.Event()
+
+    def get(self, url: str, timeout: float):
+        base = next(b for b in self.headers if url.startswith(b))
+        self.asked.append(base)
+        header = self.headers[base]
+        if header is None:
+            self.release.wait(10)
+            raise OSError("connection timed out")
+        text = "a" * 64 if "/block-height/" in url else header.hex()
+        return SimpleNamespace(text=text, raise_for_status=lambda: None)
+
+
+def test_explorers_that_answer_must_agree():
+    agree = FakeExplorers({"https://a": b"\x01" * 80, "https://b": b"\x01" * 80})
+    assert ots.explorer_header_fetcher(list(agree.headers), agree)(5) == b"\x01" * 80
+    assert set(agree.asked) == {"https://a", "https://b"}
+    differ = FakeExplorers({"https://a": b"\x01" * 80, "https://b": b"\x02" * 80})
+    with pytest.raises(ots.OtsError, match="disagree"):
+        ots.explorer_header_fetcher(list(differ.headers), differ)(5)
+
+
+def test_a_silent_explorer_is_waited_for_once(monkeypatch):
+    monkeypatch.setattr(ots, "EXPLORER_GRACE", 0.05)
+    monkeypatch.setattr(ots, "EXPLORER_TIMEOUT", 0.5)
+    web = FakeExplorers({"https://silent": None, "https://ok": b"\x01" * 80})
+    fetch = ots.explorer_header_fetcher(list(web.headers), web)
+    try:
+        assert fetch(5) == fetch(6) == b"\x01" * 80
+        assert web.asked.count("https://silent") == 1
+        alone = ots.explorer_header_fetcher(["https://silent"], web)
+        for height in (5, 6):
+            with pytest.raises(ots.OtsError, match="no block explorer answered"):
+                alone(height)
+    finally:
+        web.release.set()

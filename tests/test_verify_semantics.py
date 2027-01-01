@@ -287,6 +287,7 @@ class TestCliJson:
             "local_integrity",
             "signature",
             "image_binding",
+            "page_copy",
             "evidence_bundle",
             "merkle_inclusion",
             "chain_anchor",

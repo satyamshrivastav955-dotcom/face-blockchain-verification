@@ -12,7 +12,7 @@ Run as ``python -m src.main --help``.
 See README.md and docs/ for full documentation.
 """
 
-__version__ = "2.1.0"
+__version__ = "3.0.0"
 
 # Record schema written by this build.  "faceverify/v1" records (historical) are
 # still readable and verifiable; see src/evidence/record.py.

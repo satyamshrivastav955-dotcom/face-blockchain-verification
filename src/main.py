@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import partial
 from pathlib import Path
 
 from . import __version__
@@ -66,9 +67,11 @@ examples:
       LOCAL-ONLY rehearsal: no network, no wallet, no upload. Produces a
       record labelled test-only and simulated.
 
-  python -m src.main register --image input/sample.jpg --consent-external-search
-      Real run. Sends data to the search provider (and, if needed,
-      --consent-public-upload for a public image host). Refuses without consent.
+  python -m src.main register --image star.jpg --famous "Grace Hopper" --links links.csv
+      --consent-external-search --dry-run
+      Real search for every photo of a famous person, on every big platform. Without
+      --famous it looks for copies of the photo; with --live-check for photos of you.
+      Sends a copy of the photo to the search provider. Refuses without consent.
 
   python -m src.main verify --record output/verification.json --image input/sample.jpg
       Recompute the hash, bind it to the image file, and look it up on-chain.
@@ -151,6 +154,12 @@ def cmd_register(args: argparse.Namespace) -> int:
 
     from .pipeline import run_register
 
+    live_check = None
+    if args.live_check:
+        from .cases.camera import check_at_camera
+
+        live_check = partial(check_at_camera, ui=ui)
+
     return run_register(
         settings,
         image,
@@ -162,7 +171,6 @@ def cmd_register(args: argparse.Namespace) -> int:
         stop_early=args.stop_early,
         allow_offline_stub=args.allow_offline_stub,
         consent_external_search=args.consent_external_search,
-        consent_public_upload=args.consent_public_upload,
         require_face_match=args.require_face_match,
         minimal_evidence=args.minimal_evidence,
         anchor_mode=args.anchor_mode,
@@ -171,6 +179,9 @@ def cmd_register(args: argparse.Namespace) -> int:
         sign=args.sign,
         anchor_backend=args.anchor,
         consent_timestamp_calendars=args.consent_timestamp_calendars,
+        live_check=live_check,
+        famous=args.famous,
+        links=_resolve(args.links) if args.links else None,
     )
 
 
@@ -185,14 +196,17 @@ def cmd_search(args: argparse.Namespace) -> int:
     The search is the one stage that depends on somebody else's service, which
     makes it the likeliest thing to fail on the evening of a deadline: an
     expired key, an exhausted free quota, or a photograph that simply is not
-    indexed anywhere. Diagnosing that needs no face model, no wallet and no
-    deployed contract, so this command loads none of them - it answers "does my
-    key work, and is this photo findable?" before anything expensive is tried.
+    indexed anywhere. Diagnosing that needs no wallet and no deployed contract,
+    so this command loads neither - it answers "does my key work, and is this
+    photo findable?" before anything expensive is tried.
 
     It is also the honest place to inspect a provider's output. Nothing here
     scores, filters or discards a candidate; what is printed is exactly what the
     confirmation stage will be handed. A reader who suspects the match was
     hardcoded can run this, see the unprocessed candidate list, and compare.
+
+    It looks for copies of the photo. With --famous NAME it also asks for that person by name, on every platform,
+    after comparing the face with the pictures Wikidata has of them.
     """
     settings = _settings(args)
     ui = _console(args)
@@ -203,11 +217,11 @@ def cmd_search(args: argparse.Namespace) -> int:
         ui.info("put a photo in input/ and pass it with --image input/<file>.jpg")
         return EXIT_ERROR
 
-    from .config import SOCIAL_DOMAINS
-    from .search import SearchError, build_provider, is_social, rank_candidates
+    from .platforms import SOCIAL_DOMAINS
+    from .search import Quest, SearchError, build_provider, is_social, rank_candidates
 
     ui.header("Reverse image search  -  search stage only")
-    ui.info("this command touches no face model, no wallet and no contract")
+    ui.info("this command touches no wallet and no contract")
 
     try:
         provider = build_provider(args.provider or settings.search_provider, settings)
@@ -235,11 +249,9 @@ def cmd_search(args: argparse.Namespace) -> int:
             require_consent(
                 provider_name=provider.name,
                 is_offline_stub=False,
-                needs_public_url=provider.needs_public_url,
-                publish_provider=settings.publish_provider,
                 have_image_url=bool(args.image_url),
                 consent_external_search=args.consent_external_search,
-                consent_public_upload=args.consent_public_upload,
+                name=args.famous,
             )
         except ConsentError as exc:
             first, *rest = str(exc).splitlines()
@@ -248,36 +260,41 @@ def cmd_search(args: argparse.Namespace) -> int:
                 ui.info(line)
             return EXIT_ERROR
 
+    from .search.outgoing import clean_copy
+    from .vision.preprocess import load_image
+
+    picture, quest = load_image(image), Quest(copies_only=True)
+    if args.famous and not provider.is_offline_stub:
+        from .cases.famous import LookupFailed, NotFamous, recognise
+        from .pipeline import build_engine, resolve_cosine_threshold
+        from .vision.face_detector import select_primary
+
+        engine = build_engine("auto", settings)
+        face, _ = select_primary(engine.analyze(picture), picture.shape)
+        try:
+            if face is None or face.embedding is None:
+                raise NotFamous("no face was found in this photo")
+            known = recognise(
+                engine, face.embedding, args.famous, possible=resolve_cosine_threshold(settings, engine)[0]
+            )
+        except (NotFamous, LookupFailed) as exc:
+            ui.fail(str(exc))
+            ui.info("the photo has not been sent")
+            return EXIT_ERROR
+        ui.ok(f"this is {known.person.name} ({known.person.article}), score {known.score:.2f}")
+        quest = Quest(name=known.person.name, platforms=True)
+
     ui.step("Provider")
     ui.field("name", provider.name)
     ui.field("endpoint", provider.describe())
-    ui.field("needs public URL", "yes" if provider.needs_public_url else "no")
+    ui.field("searches", str(len(provider.questions(quest))))
     ui.field("query image", str(image))
-
-    query_url = args.image_url
-    if query_url:
-        ui.info("using the supplied --image-url; the image is not uploaded anywhere")
-    elif provider.needs_public_url:
-        from .publish import publish_image
-
-        from .publish import PublishError
-
-        ui.step("Publishing the query image")
-        ui.info(f"{provider.name} fetches the image by URL, so it has to be uploaded first")
-        ui.field("upload host", settings.publish_provider)
-        try:
-            query_url = publish_image(
-                image, settings.publish_provider, imgbb_api_key=settings.imgbb_api_key
-            )
-        except PublishError as exc:
-            ui.fail(f"could not publish the query image: {exc}")
-            return EXIT_ERROR
-        ui.ok(f"published at {query_url}")
 
     limit = args.max_candidates or settings.max_candidates
     ui.step("Searching")
     try:
-        result = provider.search(image, image_url=query_url, max_results=limit)
+        with clean_copy(picture) as copy:
+            result = provider.search(copy, image_url=args.image_url, max_results=limit, quest=quest)
     except SearchError as exc:
         ui.fail(str(exc))
         ui.info("run 'doctor' to confirm the key is loaded, then check your quota")
@@ -365,6 +382,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             record,
             dry_run=args.dry_run,
             image_path=_resolve(args.image) if args.image else None,
+            page_copy_path=_resolve(args.page_copy) if args.page_copy else None,
             evidence_dir=_resolve(args.evidence_dir) if args.evidence_dir else None,
             console=ui,
             report=report,
@@ -506,7 +524,8 @@ def cmd_ots_upgrade(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     ui.step("Asking the calendars for Bitcoin attestations (sends only commitments already in the proof)")
     try:
-        new_anchor, upgraded = upgrade_anchor(anchor)
+        configured = [c.strip() for c in _settings(args).ots_calendars.split(",") if c.strip()]
+        new_anchor, upgraded = upgrade_anchor(anchor, extra_calendars=configured)
     except OtsError as exc:
         ui.fail(str(exc))
         return EXIT_ERROR
@@ -767,13 +786,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     ui.field("search provider", settings.search_provider)
     ui.field("SERPAPI_KEY", _mask(settings.serpapi_key))
     ui.field("TINEYE_API_KEY", _mask(settings.tineye_api_key))
-    ui.field("publish provider", settings.publish_provider)
-    if settings.publish_provider not in ("none", ""):
-        ui.warn(
-            "PUBLISH_PROVIDER uploads the query image to a PUBLIC host - only when "
-            "--consent-public-upload is passed"
-        )
-    ui.field("IMGBB_API_KEY", _mask(settings.imgbb_api_key))
     ui.field("chain", f"{settings.chain_name} (id {settings.chain_id})")
     from .blockchain.client import _redact_url
 
@@ -1075,15 +1087,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="permit the stub engine / fixture provider - NOT a real verification",
     )
     register.add_argument(
-        "--consent-external-search",
+        "--live-check",
         action="store_true",
-        help="allow sending the image (or a public URL to it) to the search provider",
+        help="open the camera and check that you are the person in the photo, then look for every photo of your face",
     )
     register.add_argument(
-        "--consent-public-upload",
+        "--famous",
+        default="",
+        metavar="NAME",
+        help="the photo shows this famous person: check that against Wikidata, then look for every photo of them, "
+        "also by name and on each big platform",
+    )
+    register.add_argument(
+        "--links", default="", metavar="PATH", help="write every page found to this CSV file, grouped by platform"
+    )
+    register.add_argument(
+        "--consent-external-search",
         action="store_true",
-        help="allow uploading the image to a PUBLIC third-party host (needed when "
-        "the provider takes a URL and PUBLISH_PROVIDER is set)",
+        help="allow sending a copy of the photo (and the name given with --famous) to the search provider",
     )
     register.add_argument(
         "--require-face-match",
@@ -1163,15 +1184,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="permit the fixture provider - NOT a real search",
     )
     search.add_argument(
-        "--consent-external-search",
-        action="store_true",
-        help="allow sending the image (or a public URL to it) to the search provider",
+        "--famous",
+        default="",
+        metavar="NAME",
+        help="the photo shows this famous person: check that against Wikidata, then look for them, "
+        "also by name and on each big platform",
     )
     search.add_argument(
-        "--consent-public-upload",
+        "--consent-external-search",
         action="store_true",
-        help="allow uploading the image to a PUBLIC third-party host (needed when "
-        "the provider takes a URL and PUBLISH_PROVIDER is set)",
+        help="allow sending a copy of the photo (and the name given with --famous) to the search provider",
     )
     search.add_argument(
         "--save-raw",
@@ -1193,6 +1215,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify.add_argument(
         "--image", default="", metavar="PATH", help="also check the record describes this file"
+    )
+    verify.add_argument(
+        "--page-copy",
+        default="",
+        metavar="PATH",
+        help="also check that this saved page (page.warc.gz) is the one the record describes",
     )
     verify.add_argument(
         "--evidence-dir",
@@ -1329,6 +1357,7 @@ def build_parser() -> argparse.ArgumentParser:
     attest.add_argument("--output", default="", metavar="PATH", help="where to write the record")
     attest.set_defaults(func=cmd_attest)
 
+
     embed = subparsers.add_parser(
         "c2pa-embed",
         parents=[common],
@@ -1438,6 +1467,8 @@ def main(argv: list[str] | None = None) -> int:
             "SigningError",
             "OtsError",
             "C2paWriteError",
+            "LibraryError",
+            "LibraryVersionError",
         }
         if name in known:
             print(f"\n{name}: {exc}", file=sys.stderr)

@@ -1,0 +1,83 @@
+/* The website around the desk: the same baize goes on, with the story laid out on it as sheets of paper. */
+@import "../styles.css";
+
+html, body { height: auto; }
+body { overflow: hidden auto; background: var(--felt), var(--baize); }
+#root { height: auto; min-height: 100svh; }
+.desk { position: relative; inset: auto; height: 100svh; min-height: 600px; }
+.noscript { padding: 40vh 24px; color: var(--sheet); font-size: 22px; text-align: center; }
+.plain:is(a) { display: inline-block; }
+
+/* The desk ends in shadow and the story begins in it, so that no edge shows. */
+.desk::before { content: ""; position: absolute; z-index: 1; inset: auto 0 0; height: 150px; background: linear-gradient(transparent, #0b110e); pointer-events: none; }
+.story { position: relative; max-width: 1240px; margin: 0 auto; padding: 110px 40px 60px; display: grid; grid-template-columns: repeat(12, 1fr); gap: 74px 26px; align-items: start; }
+.story::before { content: ""; position: absolute; z-index: 0; top: 0; left: 50%; width: 100vw; height: 300px; transform: translateX(-50%); background: linear-gradient(#0b110e, transparent); pointer-events: none; }
+.leaf { position: relative; z-index: 1; padding: 46px 44px 48px; background: var(--grain), var(--sheet); box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 2px 3px rgba(0, 0, 0, .35), 0 26px 44px -14px rgba(0, 0, 0, .65); transform: rotate(var(--lean, 0deg)); font-size: 17.5px; line-height: 1.5; scroll-margin-top: 40px; }
+.leaf > .pin { top: 13px; left: var(--pin, 50%); }
+.leaf > .low { top: auto; bottom: 13px; left: var(--foot, 50%); }
+.leaf h2 { font-size: 38px; line-height: 1.06; font-weight: 500; letter-spacing: -.024em; text-wrap: balance; }
+.leaf h2 + * { margin-top: 16px; }
+.leaf p + p { margin-top: 11px; }
+.leaf .quiet { margin-top: 16px; font-size: 15.5px; }
+.leaf a:not(.btn) { overflow-wrap: anywhere; }
+.leaf dl div { padding: 11px 0; border-top: 1px solid var(--rule); }
+.leaf dl div:first-child { border-top: 3px double var(--ink); }
+.leaf dd { color: var(--ink-2); }
+
+.how { grid-column: 1 / 8; --lean: -.5deg; --pin: 91%; }
+.how ol { counter-reset: n; }
+.how li { counter-increment: n; position: relative; padding: 15px 0 15px 62px; border-top: 1px solid var(--rule); }
+.how li:first-child { border-top: 3px double var(--ink); }
+.how li::before { content: counter(n); position: absolute; left: 4px; top: 8px; font: italic 46px/1.1 var(--serif); color: var(--oxblood); }
+.how h3 { font-size: 21px; line-height: 1.3; font-weight: 700; }
+.how li p { color: var(--ink-2); }
+
+.drawn { grid-column: 8 / 13; margin-top: 56px; background: var(--grain), var(--card); --lean: .9deg; --pin: 9%; --foot: 12%; }
+.drawn figure { margin: 14px 0 0; }
+.drawn .prints { max-width: 286px; margin: 0 auto; }
+.drawn figcaption { display: flex; justify-content: space-between; padding: 6px 2px 0; border-top: 1px solid var(--rule); font-style: italic; }
+.drawn figcaption b { font: 700 18px var(--mono); }
+
+.copies { grid-column: 1 / 6; margin-top: 90px; --lean: -1.1deg; --pin: 88%; }
+.copies dl { margin-top: 18px; }
+.copies dt { font: 700 27px/1.2 var(--mono); letter-spacing: -.03em; }
+
+.numbers { grid-column: 6 / 13; background: var(--grain), var(--card); --lean: .5deg; --pin: 6%; --foot: 7%; }
+.numbers table { width: 100%; margin: 20px 0 18px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.numbers caption { padding-bottom: 8px; border-bottom: 3px double var(--ink); font-weight: 700; text-align: left; }
+.numbers th, .numbers td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: baseline; }
+.numbers thead th { font-size: 15.5px; font-weight: 400; color: var(--muted); }
+.numbers tbody th, .numbers td { font: 700 21px/1.3 var(--mono); }
+.numbers tbody th { font-weight: 400; }
+.numbers small { margin-left: 12px; font: 14.5px var(--serif); color: var(--muted); }
+.numbers .bad { color: var(--oxblood); }
+
+.chain { grid-column: 1 / 7; background: var(--grain), var(--manila); --lean: -.6deg; --pin: 90%; }
+.chain .do { margin-top: 20px; }
+
+.limits { grid-column: 7 / 13; margin-top: 64px; --lean: .7deg; --pin: 8%; --foot: 20%; }
+.limits dt { font-weight: 700; }
+
+.run { grid-column: 3 / 12; background: var(--grain), var(--card); --lean: -.3deg; --pin: 60%; }
+.run pre { margin: 18px 0 0; padding: 16px 18px; border: 1.5px solid var(--rule); background: var(--white); overflow-x: auto; }
+.run code { font: 14px/1.7 var(--mono); overflow-wrap: normal; }
+
+.story > .strings { z-index: 2; inset: 0; overflow: visible; }
+.story > .strings path { animation: none; }
+.story > footer { grid-column: 1 / -1; padding-top: 24px; color: #c9c3aa; font-size: 15.5px; line-height: 1.5; text-align: center; text-wrap: balance; }
+
+@media (max-width: 860px) {
+  #root, .desk { height: auto; min-height: 0; }
+  .desk { padding-bottom: 60px; }
+  .desk::before { height: 90px; }
+  .story { display: block; padding: 56px 12px 40px; }
+  .leaf { margin: 0 0 34px; padding: 40px 20px 26px; --lean: 0deg !important; transform: none; font-size: 17px; }
+  .leaf h2 { font-size: 31px; }
+  .how li { padding-left: 46px; }
+  .how li::before { left: 0; font-size: 38px; }
+  .numbers th, .numbers td { padding-right: 8px; }
+  .numbers tbody th, .numbers td { font-size: 18px; }
+  .numbers small { display: block; margin: 0; }
+  .leaf > .low { display: none; }
+  .story > .strings { display: none; }
+}

@@ -21,10 +21,14 @@ a command in this repo reproduces it. Detailed methodology and caveats for the f
 | B3 | pHash on synthetic images (12 transforms, 40 images) | `python scripts/evaluate_phash.py --threshold 12 --images 40` | Recorded; synthetic data, shows mechanism only |
 | B4 | Geometric verification inliers | `tests/test_geometry.py` | Synthetic mechanism check. **Real-photo results are B7 below** |
 | B5 | Gas: single 74,464; Merkle batch ~74 gas/record at N=1000 | `tests/test_registry_evm.py` | Needs `requirements-evm.txt`. Contract tests **ran and passed** on Ubuntu/WSL 2026-11-02 (gas assertions are inside them); exact gas figures not separately printed |
-| B6 | Test suite after the 2.1 work: **Windows 713 passed / 1 skipped** (skip = EVM module; includes 4 real-browser tests); **Ubuntu with EVM 732 passed / 8 skipped** (skips: Playwright not installed there, C2PA sample file, `node`); ruff, ruff-format, mypy clean; `npm test` 13/13 | `pytest tests -q`, `ruff check src tests scripts`, `mypy`, `cd web && npm test` | **Re-run 2026-11-03** |
+| B6 | Test suite, version 3.0: **Windows 986 passed / 1 skipped** (skip = EVM module; includes 26 real-browser tests and 7 tests of the built Windows app); ruff, ruff-format, mypy clean; `npm test` 33/33 | `pytest tests -q`, `ruff check src tests scripts`, `mypy`, `npm --prefix web test` | **Run 2027-01-01**. The contract tests were last run locally on Ubuntu on 2026-11-03 and run in CI on every push |
 | B7 | Image-derivative recall / false accepts on real photographs (LFW-based labelled set, 300 sources, 3,600 positives, 683 negatives) | `python scripts/evaluate_provenance.py --sources 300 --seed 20261103 --json docs/results/provenance_eval.json` | **Run 2026-11-03**; see section B7 |
-| B8 | Browser verifier agrees with the Python reference (canonical bytes, signature, OTS, tamper cases) | `cd web && npm test` (13 tests) and `pytest tests/test_verifier_browser.py` (4 tests, real Chrome) | **Run 2026-11-03**: all pass |
+| B8 | The checker page agrees with the Python reference (canonical bytes, signature, OTS, saved page, tamper cases) | `npm --prefix web test` and `pytest tests/test_verifier_browser.py` (6 tests, real Chrome) | **Run 2027-01-01**: all pass |
 | B9 | Tamper suite: 6 forgeries rejected, control passes | `python -m src.main tamper-demo --suite attestation --image tests/data/query.png` | **Run 2026-11-03**; also in `tests/test_attest_and_signing.py` |
+| B10 | One face against many: the chance of a false match with a fixed line and with the moving one | `python scripts/many_faces.py` | **Worked out 2026-12-28** from the rates of B1; see section B10 |
+| B11 | OpenTimestamps on the live network: one record submitted 2026-11-03, confirmed in Bitcoin block 974343 (2026-11-03 04:24 UTC), verified 2026-12-28 | `python -m src.main verify --record docs/examples/live-ots-attestation.json --image tests/data/query.png` | **Run 2026-12-28** (needs network) |
+| B12 | Camera check: no print of a portrait passes a turn to the side with ArcFace; 25 of 773,231 pairs of tilts do with one of the two engines | `python scripts/evaluate_camera_check.py --json docs/results/camera_check.json` | **Run 2026-12-28** on two portraits; see section B12 |
+| B13 | One real search for a famous person: 1,126 pages suggested, 803 of them with her face | `python scripts/evaluate_search.py` with the saved answers | **Run 2027-01-01** for one person; see section B13 |
 
 ## B7. Image-derivative decision on real photographs (labelled set)
 
@@ -89,12 +93,126 @@ separate, weaker tool (pHash / geometric) with the error rates above.
 * This is a *provenance-of-the-image* test. Whether two photos show the same person is a different question
   measured in B1/B2 (and only on LFW).
 
+## B10. One face against many
+
+Question: B1 compares two photos. A search compares one face with every face on every page it returns. How often does at
+least one stranger get called a match?
+
+* **Reproduce:** `python scripts/many_faces.py`
+* **Method:** arithmetic, not a new measurement. If a stranger passes a line with probability *p*, at least one of *n*
+  passes with probability 1 - (1 - *p*)^*n*. *p* comes from the 3,000 LFW pairs of different people in B1. FaceProof
+  turns this around: it takes the line at which the whole case stays at or below 1% (`src/verification/odds.py`).
+
+| Faces compared | SFace, fixed at 0.363 | SFace, moving line | ArcFace-R50, fixed at 0.25 | ArcFace-R50, moving line |
+|---|---|---|---|---|
+| 1 | 0.09% | 0.09% (0.363) | 0.04% | 0.04% (0.250) |
+| 10 | 0.9% | 0.9% (0.363) | 0.4% | 0.4% (0.250) |
+| 25 | 2.1% | 1.0% (0.382) | 0.9% | 0.9% (0.250) |
+| 60 | 5.0% | 1.0% (0.402) | 2.2% | 1.0% (0.272) |
+| 100 | 8.3% | 1.0% (0.414) | 3.6% | 1.0% (0.286) |
+| 1,000 | 58% | 1.0% (0.461) | 31% | 1.0% (0.342) |
+
+What this does not show:
+
+* **Every row relies on extrapolation.** The smallest rate that was measured is 1 in 1,000, which is three pairs. Below
+  it the scores of strangers are treated as normally distributed. Real tails are usually fatter, so the true chance is
+  probably higher. A comparison of all pairs of LFW identities would measure it to about 1 in a million.
+* LFW strangers are random. A search engine returns people who look alike, which is harder.
+* The price is missed matches: at 1,000 faces a photo of you that scores between 0.250 and 0.342 is shown as *possible*,
+  not as a match. How often that happens was not measured beyond LFW.
+
+## B12. The camera check
+
+Question: can a printed photograph of the person, held up to the camera and tilted, pass?
+
+* **Reproduce:** `python scripts/evaluate_camera_check.py --json docs/results/camera_check.json` (about half a minute)
+* **Data:** two public-domain portraits, tilted by computer in steps of 5 degrees up to 65 sideways and 60 back, seen by a
+  simulated 640 by 480 camera, with both face engines.
+* **The attack:** every pair of tilts, one to be accepted as looking ahead and the other as a turn. The print may start out
+  tilted, which is stronger than tilting a straight one.
+
+| Engine, portrait | Pairs of tilts | A turn to the side by the five points alone | And not flat by the pixels | Starting poses with both sides |
+|---|---|---|---|---|
+| SFace, Hopper | 260,380 | 185 | 14 | 1 of 470 |
+| SFace, Collins | 208,320 | 52 | 11 | 0 of 420 |
+| ArcFace-R50, Hopper | 153,061 | 2 | 0 | 0 of 269 |
+| ArcFace-R50, Collins | 151,470 | 3 | 0 | 0 of 255 |
+
+Every order the check draws contains a turn to each side, so a print can only pass from a starting pose that has both.
+
+* **What this replaced.** The first version trusted the five points of the face detector and was only tested with prints
+  that started straight; none of those passed. Prints that started tilted got through single turns in 0.1% to 1% of all
+  pairs. The pixel test, the rule for the starting pose and the rule for the order were added because of that.
+* The 25 pairs that are left all need the print at 45 degrees or more at one end, where the small detector (YuNet)
+  misreads it.
+* **Nods are not proof of depth.** Prints can imitate them (28 to 875 pairs per direction and row). They only make the
+  order harder to guess: there are 62 orders, so a recording that turns at random is right about once in 62 attempts.
+* **Not measured:** how often the right person is refused. That needs people; heads were only simulated
+  (`tests/test_sheet.py`). Also not in it: bent prints, masks, real cameras, other faces, and a live face swap, which is
+  expected to pass. This is not a presentation attack test in the sense of ISO/IEC 30107-3 and must not be called one.
+
+## B13. One real search for a famous person
+
+Question: what comes back for one photo and one name, and is it her?
+
+* **Reproduce:** `python scripts/evaluate_search.py photo.jpg "Grace Hopper" --answers output/hopper.json --json docs/results/real_search.json`.
+  The first run uses 12 SerpApi searches and keeps the answers; later runs read them. The pages are opened again each time,
+  so the numbers move a little.
+* **Data:** her public-domain Navy portrait, twelve questions asked on 2027-01-01, ArcFace-R50 on the GPU. Counts only are in
+  [docs/results/real_search.json](docs/results/real_search.json), because the answers contain text that belongs to others.
+
+| | Pages |
+|---|---|
+| Suggested by the search engine, each counted once | 1,126 |
+| **Her face, by the measurement** | **803** (751 *match*, 52 *possible*) |
+| &nbsp;&nbsp;of these, copies of the photo that was put in | 425 |
+| Somebody else | 226 |
+| No face found | 97 |
+
+The 803 pages show about 135 different pictures. They are on Facebook (182), Instagram (73), YouTube (44), Reddit (40),
+LinkedIn (38), X (36), Pinterest (36), Wikipedia (35), TikTok (21), nine on other platforms, and 289 on other websites.
+
+| Question | Pages | With her face | Found by no other question |
+|---|---|---|---|
+| Lens, exact copies | 398 | 397 | 372 |
+| Lens, similar pictures | 60 | 55 | 16 |
+| Lens, similar pictures, with the name | 57 | 57 | 24 |
+| Images, the name | 85 | 69 | 41 |
+| Images, the name on Facebook | 89 | 78 | 66 |
+| on Instagram | 80 | 61 | 54 |
+| on Pinterest | 83 | 35 | 32 |
+| on X | 79 | 34 | 34 |
+| on YouTube | 83 | 30 | 29 |
+| on Reddit | 76 | 25 | 24 |
+| on LinkedIn | 42 | 25 | 24 |
+| on TikTok | 79 | 21 | 20 |
+
+The photo alone (the first two) leads to 440 of the 803, the first four questions to 520.
+
+**Is it her?** A check without the face: 566 of the 803 pages name her in their title or address, in Latin letters. Pages that
+show the same picture belong together, and 128 of the 135 pictures, with 796 of the pages, have at least one page that names
+her. This is support and not proof. The matches were not all looked at, so no error rate is claimed.
+
+What this does not show:
+
+* **One search for one very famous person.** Nothing follows from it for anybody else.
+* How many pages exist, and so how many were missed. Some of the 226 and 97 will be her, turned away, tiny or drawn.
+* 204 of the 226 name her in their title or address all the same. At least 73 of them are about the conference named after
+  her; others show people who talk about her. Asking by name brings them, and comparing faces takes them out again.
+
+**How long it takes.** Seven runs opened and compared all 1,126 pages: four in 81 to 97 seconds, three in 210 to 221. The
+program was the same, and so were the results. Without the network the same comparison also ran up to four times slower at
+some moments than at others, so the difference comes from this laptop and what else it was doing. Before the changes of this
+version, the first 200 pages alone took 236 seconds. Asking the twelve questions comes on top, and was not timed by itself.
+
 ## Not measured (do not claim)
 
-* Anything outside the LFW-based labelled set of B7 (see its own list). Stacked edits and non-face content are the biggest gaps.
+* Copy recognition on anything but LFW portraits (B7): phone photos, screenshots of text, logos and repeated textures are the biggest gaps.
+* How many of the pages that show a face a web search finds. Nobody knows how many there are. B13 counts what came back.
+* The camera check on real people (B12).
 * Any demographic breakdown of face matching; IJB-C, CFP-FP, AgeDB; masks; age gaps.
 * Any AI-image *detector*: none is implemented, on purpose (docs/DECISIONS.md D6). Only declared metadata signals exist and they are not scored.
-* Real network download latency; CPU-only ArcFace latency.
+* CPU-only ArcFace latency.
 
 ## Rules
 

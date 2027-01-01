@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.config import SOCIAL_DOMAINS
+from src.platforms import SOCIAL_DOMAINS
 from src.confirm import (
     Confirmation,
     ConfirmationStatus,

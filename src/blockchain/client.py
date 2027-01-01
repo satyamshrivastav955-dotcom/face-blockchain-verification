@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..config import PROJECT_ROOT, Settings
+from ..config import PROJECT_ROOT, Settings, not_installed
 from ..evidence.hashing import sha256_bytes
 
 __all__ = [
@@ -326,7 +326,7 @@ class EvmChainClient:
         try:
             from web3 import Web3
         except ImportError as exc:
-            raise ChainError("web3 is not installed (pip install web3)") from exc
+            raise ChainError(not_installed("web3, which reads blockchain registries,", "pip install web3")) from exc
 
         self.settings = settings
         self.network = settings.chain_name

@@ -29,6 +29,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import queue
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -44,6 +47,7 @@ DEFAULT_EXPLORERS = ("https://blockstream.info/api", "https://mempool.space/api"
 MAX_OTS_BYTES = 64 * 1024
 CALENDAR_TIMEOUT = 15
 EXPLORER_TIMEOUT = 15
+EXPLORER_GRACE = 5  # once one explorer has answered, how long to wait for the others
 
 HeaderFetcher = Callable[[int], bytes]
 
@@ -135,15 +139,18 @@ def upgrade_anchor(
     anchor: dict[str, Any],
     *,
     calendar_factory: Callable[[str], Any] | None = None,
+    extra_calendars: list[str] | tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], int]:
     """Ask the calendars for Bitcoin attestations of any pending leaves. Returns (new anchor, upgraded count).
 
-    Only calendars on the library's whitelist are contacted (the URL inside a proof is untrusted data).
+    The URL inside a proof is untrusted data, so only calendars on the library's whitelist, or ones you
+    configured yourself (*extra_calendars*), are contacted.
     """
     notary, _, _, _ = _lib()
     from opentimestamps.calendar import DEFAULT_CALENDAR_WHITELIST, CommitmentNotFoundError
 
     factory = calendar_factory or _calendar_cls()
+    trusted = {c.rstrip("/") for c in extra_calendars}
     detached = _deserialise(_decode(anchor))
     upgraded = 0
     for node in list(_walk(detached.timestamp)):
@@ -151,7 +158,7 @@ def upgrade_anchor(
             if not isinstance(att, notary.PendingAttestation):
                 continue
             uri = att.uri
-            if calendar_factory is None and uri not in DEFAULT_CALENDAR_WHITELIST:
+            if calendar_factory is None and uri.rstrip("/") not in trusted and uri not in DEFAULT_CALENDAR_WHITELIST:
                 continue
             try:
                 node.merge(factory(uri).get_timestamp(node.msg, timeout=CALENDAR_TIMEOUT))
@@ -189,39 +196,68 @@ class OtsCheck:
     pending_calendars: list[str] = field(default_factory=list)
 
 
+def _explorer_header(session: Any, base: str, height: int) -> bytes:
+    r = session.get(f"{base}/block-height/{int(height)}", timeout=EXPLORER_TIMEOUT)
+    r.raise_for_status()
+    block_hash = r.text.strip()
+    if len(block_hash) != 64 or any(c not in "0123456789abcdef" for c in block_hash):
+        raise ValueError("unexpected block hash")
+    h = session.get(f"{base}/block/{block_hash}/header", timeout=EXPLORER_TIMEOUT)
+    h.raise_for_status()
+    header = bytes.fromhex(h.text.strip())
+    if len(header) != 80:
+        raise ValueError("unexpected header length")
+    return header
+
+
 def explorer_header_fetcher(
     explorers: tuple[str, ...] | list[str] = DEFAULT_EXPLORERS, session: Any = None
 ) -> HeaderFetcher:
-    """Return a function height -> 80-byte block header, cross-checking every reachable explorer.
+    """Return a function height -> 80-byte block header, cross-checking every explorer that answers.
 
-    If two explorers answer they must agree; if none answers an :class:`OtsError` is raised.
+    The explorers are asked at the same time. Those that answer must agree; if none does, an
+    :class:`OtsError` is raised. One that stays silent is not asked again by the same fetcher, so a
+    proof with several Bitcoin attestations waits for it once and not once per attestation.
     """
     import requests
 
-    sess = session or requests.Session()
-    sess.trust_env = False
+    silent: set[str] = set()
 
     def fetch(height: int) -> bytes:
         got: dict[str, bytes] = {}
-        problems: list[str] = []
-        for base in explorers:
-            base = base.rstrip("/")
+        problems: dict[str, str] = {base: "no answer" for base in silent}
+        answers: queue.SimpleQueue[tuple[str, bytes | Exception]] = queue.SimpleQueue()
+
+        def ask(base: str) -> None:
+            sess = session or requests.Session()
+            sess.trust_env = False
             try:
-                r = sess.get(f"{base}/block-height/{int(height)}", timeout=EXPLORER_TIMEOUT)
-                r.raise_for_status()
-                block_hash = r.text.strip()
-                if len(block_hash) != 64 or any(c not in "0123456789abcdef" for c in block_hash):
-                    raise ValueError("unexpected block hash")
-                h = sess.get(f"{base}/block/{block_hash}/header", timeout=EXPLORER_TIMEOUT)
-                h.raise_for_status()
-                header = bytes.fromhex(h.text.strip())
-                if len(header) != 80:
-                    raise ValueError("unexpected header length")
-                got[base] = header
-            except Exception as exc:  # noqa: BLE001
-                problems.append(f"{base}: {type(exc).__name__}")
+                answers.put((base, _explorer_header(sess, base, height)))
+            except Exception as exc:  # noqa: BLE001 - reported below, never swallowed
+                answers.put((base, exc))
+
+        waiting = {base.rstrip("/") for base in explorers} - silent
+        for base in waiting:
+            # Daemon threads: a connection that hangs must not keep the program from exiting.
+            threading.Thread(target=ask, args=(base,), daemon=True).start()
+        deadline = time.monotonic() + EXPLORER_TIMEOUT
+        while waiting:
+            try:
+                base, answer = answers.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                silent.update(waiting)
+                problems.update(dict.fromkeys(waiting, "no answer"))
+                break
+            waiting.discard(base)
+            if isinstance(answer, bytes):
+                got[base] = answer
+                deadline = min(deadline, time.monotonic() + EXPLORER_GRACE)
+            else:
+                problems[base] = type(answer).__name__
         if not got:
-            raise OtsError("no block explorer answered (" + "; ".join(problems)[:300] + ")")
+            raise OtsError(
+                "no block explorer answered (" + "; ".join(f"{b}: {p}" for b, p in sorted(problems.items()))[:300] + ")"
+            )
         if len(set(got.values())) > 1:
             raise OtsError("block explorers disagree about the header at height %d" % height)
         return next(iter(got.values()))

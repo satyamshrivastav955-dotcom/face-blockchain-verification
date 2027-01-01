@@ -52,6 +52,7 @@ class GeoResult:
         inliers: Number of feature-match pairs consistent with the estimated homography.
         matches: Total ratio-test-passing feature pairs submitted to RANSAC.
         mirrored: True when the candidate was horizontally flipped before matching.
+        plausible: True when the transform found is not degenerate (it says nothing about how many points agree).
         passed: True when both :data:`MIN_INLIERS` and :data:`MIN_INLIER_RATIO` are met.
         reason: Human-readable one-line summary of why the attempt passed or failed.
     """
@@ -59,6 +60,7 @@ class GeoResult:
     inliers: int = 0
     matches: int = 0
     mirrored: bool = False
+    plausible: bool = False
     passed: bool = False
     reason: str = ""
 
@@ -93,14 +95,19 @@ def _plausible(h_matrix: np.ndarray, size_hw: tuple[int, int]) -> bool:
 
 
 class GeometricMatcher:
-    """Precomputes the query's features once; ``match`` then costs one candidate's extraction."""
+    """Precomputes the query's features once; ``match`` then costs one candidate's extraction.
+
+    ``match`` keeps no state, so one matcher can compare several candidates from different threads.
+    """
 
     def __init__(self, query_bgr: np.ndarray) -> None:
-        self._sift = cv2.SIFT_create(nfeatures=MAX_FEATURES)  # type: ignore[attr-defined]
-        self._bf = cv2.BFMatcher(cv2.NORM_L2)
         gray = _prep(query_bgr)
         self._size = gray.shape[:2]
-        self._kp, self._des = self._sift.detectAndCompute(gray, None)
+        self._kp, self._des = self._extract(gray)
+
+    @staticmethod
+    def _extract(gray: np.ndarray):
+        return cv2.SIFT_create(nfeatures=MAX_FEATURES).detectAndCompute(gray, None)  # type: ignore[attr-defined]
 
     @property
     def usable(self) -> bool:
@@ -109,7 +116,7 @@ class GeometricMatcher:
     def _try(self, kp_c, des_c) -> GeoResult:
         if des_c is None or len(kp_c) < MIN_RAW_MATCHES:
             return GeoResult(reason="too few features in candidate")
-        pairs = self._bf.knnMatch(self._des, des_c, k=2)
+        pairs = cv2.BFMatcher(cv2.NORM_L2).knnMatch(self._des, des_c, k=2)
         good = [m for m, n in (p for p in pairs if len(p) == 2) if m.distance < RATIO * n.distance]
         if len(good) < MIN_RAW_MATCHES:
             return GeoResult(matches=len(good), reason="too few ratio-test matches")
@@ -123,6 +130,7 @@ class GeometricMatcher:
         if not _plausible(h_matrix, self._size):
             result.reason = "degenerate transform"
             return result
+        result.plausible = True
         result.passed = inliers >= MIN_INLIERS and result.inlier_ratio >= MIN_INLIER_RATIO
         result.reason = "consistent transform" if result.passed else "below inlier thresholds"
         return result
@@ -134,7 +142,7 @@ class GeometricMatcher:
         best = GeoResult(reason="no match")
         for mirrored in (False, True):
             g = cv2.flip(gray, 1) if mirrored else gray
-            kp, des = self._sift.detectAndCompute(g, None)
+            kp, des = self._extract(g)
             res = self._try(kp, des)
             res.mirrored = mirrored
             if (res.passed, res.inliers) > (best.passed, best.inliers):

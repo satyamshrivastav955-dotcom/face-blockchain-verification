@@ -1,7 +1,7 @@
 {
   "name": "faceproof-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "build:verifier": "tsc --noEmit && vite build --config vite.verifier.config.ts",
     "dev:verifier": "vite --config vite.verifier.config.ts",
-    "test": "node --test test/core.test.ts"
+    "test": "node --test test/core.test.ts test/zip.test.ts test/desk.test.ts test/recorded.test.ts",
+    "build:site": "tsc --noEmit && vite build --config vite.site.config.ts",
+    "dev:site": "vite --config vite.site.config.ts"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -20,6 +22,6 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.4.6"
   }
 }

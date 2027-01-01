@@ -2,7 +2,7 @@
 
 ## Scope and status
 
-FaceProof is an image-provenance tool. It is a research/portfolio project: it has **not** had an
+FaceProof finds pages that show a photo, a famous person or your own face, and keeps evidence of them. It is a research/portfolio project: it has **not** had an
 independent security audit, the registry contract has **not** been deployed, and the local web app has
 **no authentication** and must not be exposed to a network.
 
@@ -18,16 +18,22 @@ is no service-level commitment.
 
 ## What is in scope
 
+* Ways around the camera check or the rule for famous people that are not already listed in `docs/THREAT_MODEL.md`
+  (`src/cases/presence.py`, `src/cases/sheet.py`, `src/cases/famous.py`), and any way to compare faces from the web without
+  one of the two in unchanged code
 * The SSRF guard and image-decoding limits (`src/vision/netguard.py`, `src/vision/preprocess.py`)
 * Consent gates and secret redaction (`src/privacy.py`, `src/main.py`, provider modules)
 * Record, canonicalization and bundle integrity (`src/evidence/`)
 * The registry contract and its client (`contracts/`, `src/blockchain/`)
 * Signing and anchoring (`src/trust/`, `src/anchors/`), the C2PA bridge (`src/verification/c2pa_*.py`) and the static verifier (`web/src/verifier/`, `web/verifier/`): see `docs/THREAT_MODEL.md` for the known weak points
 * The local web API (`src/web/`): host/origin checks, upload handling, temp-file lifecycle
+* The evidence locker (`src/library/`) and page copies (`src/cases/capture.py`): what is stored, what an exported proof
+  contains, reading of proof files from others
 
 ## What is out of scope
 
-* Weaknesses of third-party services (search providers, RPC nodes, public image hosts) or of the
+* Passing the camera check by editing the code, or with a live face swap: both are known (`docs/THREAT_MODEL.md` T25, T28)
+* Weaknesses of third-party services (search providers, Wikidata, RPC nodes) or of the
   non-commercial InsightFace weights
 * Face-recognition accuracy, bias or demographic performance: see `docs/EVALUATION.md` for what was and was
   not measured
