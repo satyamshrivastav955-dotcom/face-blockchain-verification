@@ -64,9 +64,9 @@ with the recommendations below. Each is reversible and each is the owner's to ov
 
 Left to the owner at the time, who has since added MIT. The InsightFace weights are non-commercial and are never shipped with the code.
 
-### D4. `assets/demo_*.png`: left in place
+### D4. `assets/demo_*.png`: deleted
 
-They show third parties' photographs from public posts (the README already warns). Deleting files needs the owner.
+They showed third parties' photographs from public posts. The owner had them deleted on 2027-01-01.
 
 ### D5. Node and browser tooling: approved implicitly by "complete the plan"
 

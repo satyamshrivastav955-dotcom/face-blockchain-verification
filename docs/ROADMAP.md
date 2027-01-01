@@ -43,6 +43,5 @@ These parts are tested with stand-ins only, because they need a person, a key or
 
 ## Waiting for the owner
 
-* `assets/demo_*.png` show other people's photographs from public posts (decision D4). They are no longer used anywhere.
 * `showcase/` is the first website and is no longer used.
 * The EVM registry is compiled and tested, and not deployed. Nothing depends on it.

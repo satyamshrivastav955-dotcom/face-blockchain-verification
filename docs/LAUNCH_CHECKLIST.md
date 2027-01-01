@@ -47,7 +47,7 @@ This checklist defines the complete release readiness criteria for **FaceProof v
 - [x] **Automated Screenshot Integrity**: All visual assets in `assets/readme/` are captured via `scripts/capture_screenshots.py` using synthetic fixtures.
 - [x] **Mandatory Demo Disclaimers**: UI demo GIF explicitly labelled:
   *"Offline demonstration — synthetic fixture, stub recognition engine and simulated blockchain."*
-- [x] **Third-Party Photograph Review**: Historical screenshots (`assets/demo_confirmed_match.png` and `assets/demo_rejected_claim.png`) containing third-party photographs have been excluded from public release documentation and showcase pages.
+- [x] **Third-Party Photograph Review**: Historical screenshots (`assets/demo_confirmed_match.png` and `assets/demo_rejected_claim.png`) containing third-party photographs have been excluded from public release documentation and showcase pages. Both files were deleted on 2027-01-01.
 - [x] **SVG Diagram Re-generation**: `assets/readme/` diagrams generated via `scripts/make_readme_assets.py`.
 
 ---
